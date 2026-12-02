@@ -2,12 +2,14 @@
   'use strict';
 
   var PLUGIN_ID = 'mods_tweak';
-  var PLUGIN_VERSION = '1.0.0';
+  var PLUGIN_VERSION = '1.1.0';
 
   // Настройки плагина
   var KEY_SYNC_WATCHED = 'mods_tweak_sync_watched';
   var KEY_INJECT_SOURCE = 'mods_tweak_default_source';
   var KEY_AUTOPLAY_EPISODE = 'mods_tweak_autoplay';
+  var KEY_RENAME_CARD_BTN = 'mods_tweak_rename_watch_btn';
+  var KEY_RENAME_TV_MENU = 'mods_tweak_rename_tv_menu';
   var KEY_KNOWN_VOICES = 'mods_tweak_voices_v1';
 
   // Словарь читаемых названий балансеров MODS's
@@ -762,11 +764,94 @@
   }
 
   // =========================================================================
-  // 4. Подписки на события Lampa (Плеер, Карточка, Хранилище, Сезоны)
+  // 4. Переименование кнопки MODS's -> «Смотреть» и «TV-Modss» -> «Эфирное TV»
+  // =========================================================================
+
+  var TV_MODSS_REGEX = /^(tv[\s\-–—_]*modss(?:'s)?|modss(?:'s)?[\s\-–—_]*tv)$/i;
+  var uiObserverScheduled = false;
+
+  function applyUiRenames() {
+    var renameBtn = getBoolSetting(KEY_RENAME_CARD_BTN, true);
+    var renameMenu = getBoolSetting(KEY_RENAME_TV_MENU, true);
+
+    if (renameBtn) {
+      var btns = document.querySelectorAll('.full-start__button.view--modss_online');
+      for (var i = 0; i < btns.length; i++) {
+        var span = btns[i].querySelector('span');
+        if (span && span.textContent !== 'Смотреть') {
+          span.textContent = 'Смотреть';
+        }
+      }
+    }
+
+    if (renameMenu) {
+      var menuNodes = document.querySelectorAll('.menu__item .menu__text, .menu-edit-list__title');
+      for (var j = 0; j < menuNodes.length; j++) {
+        var txt = (menuNodes[j].textContent || '').trim();
+        if (txt && txt !== 'Эфирное TV' && TV_MODSS_REGEX.test(txt)) {
+          menuNodes[j].textContent = 'Эфирное TV';
+        }
+      }
+    }
+  }
+
+  function scheduleUiRenames() {
+    if (uiObserverScheduled) return;
+    uiObserverScheduled = true;
+    var run = function () {
+      uiObserverScheduled = false;
+      applyUiRenames();
+    };
+    if (typeof Promise !== 'undefined') {
+      Promise.resolve().then(run);
+    } else {
+      setTimeout(run, 0);
+    }
+  }
+
+  function startUiRenameObserver() {
+    applyUiRenames();
+    if (typeof MutationObserver === 'undefined' || !document.body) return;
+
+    var observer = new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        if (m.type === 'characterData') {
+          var p = m.target && m.target.parentNode;
+          if (p && p.nodeType === 1 && (p.classList.contains('menu__text') || (p.tagName === 'SPAN' && p.parentNode && p.parentNode.classList && p.parentNode.classList.contains('view--modss_online')))) {
+            scheduleUiRenames();
+            return;
+          }
+        } else if (m.addedNodes && m.addedNodes.length) {
+          for (var n = 0; n < m.addedNodes.length; n++) {
+            var node = m.addedNodes[n];
+            if (node.nodeType !== 1) continue;
+            if (
+              (node.classList && (node.classList.contains('view--modss_online') || node.classList.contains('menu__item') || node.classList.contains('menu__text'))) ||
+              (node.querySelector && node.querySelector('.view--modss_online, .menu__item .menu__text, .menu-edit-list__title'))
+            ) {
+              scheduleUiRenames();
+              return;
+            }
+          }
+        }
+      }
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+  }
+
+  // =========================================================================
+  // 5. Подписки на события Lampa (Плеер, Карточка, Хранилище, Сезоны)
   // =========================================================================
 
   function bindGlobalListeners() {
     lastOnlineViewSnapshot = buildOnlineViewSet();
+    startUiRenameObserver();
 
     // 1) События полной карточки фильма/сериала ('full')
     Lampa.Listener.follow('full', function (e) {
@@ -778,6 +863,7 @@
         var eps =
           (e.data.episodes && (e.data.episodes.episodes_original || e.data.episodes.episodes)) || [];
         syncModsHistoryToCardEpisodes(movie, eps);
+        setTimeout(applyUiRenames, 120);
       }
 
       // При сборке шапки карточки ('start') подключаем автопроброс балансера MODS's в onWatch
@@ -1001,8 +1087,36 @@
       },
       field: {
         name: 'Автозапуск серии при переходе',
-        description: 'Сразу запускать плеер после открытия балансера MODS\'s из списка серий (требует включённого «Продолжить» в MODS\'s)'
+        description: 'Сразу запускать плеер после открытия балансера MODS\'s из списка серий'
       }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: PLUGIN_ID,
+      param: {
+        name: KEY_RENAME_CARD_BTN,
+        type: 'trigger',
+        'default': true
+      },
+      field: {
+        name: 'Переименовать кнопку MODS\'s в «Смотреть»',
+        description: 'Отображать лаконичное название «Смотреть» на кнопке MODS\'s внутри карточки фильма/сериала'
+      },
+      onChange: applyUiRenames
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: PLUGIN_ID,
+      param: {
+        name: KEY_RENAME_TV_MENU,
+        type: 'trigger',
+        'default': true
+      },
+      field: {
+        name: 'Переименовать «TV-Modss» в «Эфирное TV»',
+        description: 'Заменять название пункта телеканалов MODS\'s в левом боковом меню Lampa'
+      },
+      onChange: applyUiRenames
     });
   }
 

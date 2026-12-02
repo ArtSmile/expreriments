@@ -27,9 +27,10 @@
     { key: 'genres', title: 'Подборки по жанрам', defaultShow: true }
   ];
 
-  // 3. Системные виджеты Lampa на главной CUB (управляются изолированно только на главной CUB)
+  // 3. Системные виджеты Lampa и плагинов на главной CUB (управляются изолированно только на главной CUB)
   var SYSTEM_WIDGETS = [
     { key: 'sys_continue_watch', rowId: 'continue_watch', title: 'Продолжить просмотр', hasStyle: true, defaultShow: true },
+    { key: 'sys_mods_tv_continue', rowId: 'mods_tv_continue', title: 'Продолжить просмотр Mods TV', hasStyle: false, defaultShow: true },
     { key: 'sys_recomend_watch', rowId: 'recomend_watch', title: 'Рекомендуем посмотреть', hasStyle: true, defaultShow: true },
     { key: 'sys_timetable_lately', rowId: 'timetable_lately', title: 'Ближайшие выходы эпизодов', hasStyle: false, defaultShow: true },
     { key: 'sys_timetable_recently', rowId: 'timetable_recently', title: 'Недавние выходы эпизодов', hasStyle: false, defaultShow: true }
@@ -213,6 +214,32 @@
       return json;
     }
 
+    var MODS_TV_ROW_REGEX = /(mods'?s?[\s\-_]*tv|tv[\s\-_]*modss|эфирное\s*tv)/i;
+
+    function isModsTvPayload(json) {
+      if (!json || typeof json !== 'object') return false;
+      if (json.line_type === 'iptv') return true;
+      var title = String(json.title || '');
+      if (title && MODS_TV_ROW_REGEX.test(title)) return true;
+
+      if (Array.isArray(json.results) && json.results.length) {
+        var first = json.results[0];
+        if (first && typeof first === 'object') {
+          if (first.params && typeof first.params.createInstance === 'function') {
+            try {
+              var fnStr = Function.prototype.toString.call(first.params.createInstance);
+              if (/Channel|iptv|modss/i.test(fnStr)) return true;
+            } catch (e) {}
+          }
+          // Объекты телеканалов IPTV / Modss-TV (имеют stream/url телеканала и group/epg без TMDB movie полей)
+          if ((first.group || first.epg || first.tvg_id || first.channel_id) && !first.original_title && !first.original_name) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
     // Определение типа генератора ДО сетевого запроса (экономия трафика и ускорение загрузки)
     function detectGeneratorKey(fn) {
       if (!fn) return null;
@@ -223,6 +250,14 @@
         src = Function.prototype.toString.call(fn);
       } catch (e) {
         return null;
+      }
+
+      // Полка «Продолжить просмотр Mods TV» (проверяем ДО общего title_continue!)
+      if (
+        /iptv_play_history|iptv_modss|channel_main_board|iptv_view_in_main|new\s+Channel\b/i.test(src) ||
+        MODS_TV_ROW_REGEX.test(src)
+      ) {
+        return 'sys_mods_tv_continue';
       }
 
       // Системные виджеты ContentRows
@@ -249,6 +284,8 @@
     // Дополнительное определение по готовому JSON (резервный контур)
     function detectResponseKey(json) {
       if (!json) return null;
+      if (isModsTvPayload(json)) return 'sys_mods_tv_continue';
+
       var urlInfo = String(json.url || '');
 
       if (urlInfo.indexOf('uhd=true') !== -1) return 'uhd';
@@ -717,20 +754,73 @@
         };
       }
 
-      // 4. Обёртка генераторов ТОЛЬКО для массива parts главной CUB
+      // 4. Обёртка генераторов и готовых объектов-рядов ТОЛЬКО для массива parts главной CUB
       if (Lampa.Api && Lampa.Api.partNext) {
         var origPartNext = Lampa.Api.partNext;
         Lampa.Api.partNext = function (parts, limit, onLoaded, onEmpty) {
           if (parts && parts._is_cub_main && Array.isArray(parts)) {
-            for (var i = 0; i < parts.length; i++) {
-              if (typeof parts[i] === 'function' && !parts[i]._cub_wrapped) {
-                parts[i] = wrapCubMainGenerator(parts[i], parts);
+            for (var i = parts.length - 1; i >= 0; i--) {
+              var entry = parts[i];
+              if (typeof entry === 'function' && !entry._cub_wrapped) {
+                parts[i] = wrapCubMainGenerator(entry, parts);
+              } else if (entry && typeof entry === 'object' && !entry._cub_checked) {
+                entry._cub_checked = true;
+                var objKey = detectResponseKey(entry);
+                if (objKey && !isSectionShown(objKey)) {
+                  parts.splice(i, 1);
+                }
               }
             }
           }
           return origPartNext.apply(this, arguments);
         };
       }
+
+      // 5. Резервный DOM-контур на случай прямой вставки полки «Продолжить просмотр Mods TV» плагином мимо ContentRows
+      function syncModsTvDomVisibility() {
+        if (!isCubMainActive()) return;
+        var showModsTv = isSectionShown('sys_mods_tv_continue');
+        var act = Lampa.Activity.active();
+        var root = act && act.activity && act.activity.render ? act.activity.render(true) : null;
+        if (!root || !root.querySelectorAll) return;
+
+        var lines = root.querySelectorAll('.items-line');
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i];
+          var titleEl = line.querySelector('.items-line__title');
+          var titleTxt = titleEl ? (titleEl.textContent || '').trim() : '';
+          var hasChannelCard = Boolean(line.querySelector('.iptv-channel--main, .iptv-channel'));
+          if (hasChannelCard || (titleTxt && MODS_TV_ROW_REGEX.test(titleTxt))) {
+            if (!showModsTv) {
+              line.style.display = 'none';
+              line.classList.add('hide');
+              line.setAttribute('data-cub-dash-hidden', '1');
+            } else if (line.getAttribute('data-cub-dash-hidden') === '1') {
+              line.style.display = '';
+              line.classList.remove('hide');
+              line.removeAttribute('data-cub-dash-hidden');
+            }
+          }
+        }
+      }
+
+      if (typeof MutationObserver !== 'undefined' && document.body) {
+        var domScheduled = false;
+        var obs = new MutationObserver(function () {
+          if (!isCubMainActive() || isSectionShown('sys_mods_tv_continue') || domScheduled) return;
+          domScheduled = true;
+          setTimeout(function () {
+            domScheduled = false;
+            syncModsTvDomVisibility();
+          }, 20);
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+      }
+      Lampa.Listener.follow('activity', function (e) {
+        if (e && e.type === 'start') {
+          setTimeout(syncModsTvDomVisibility, 80);
+        }
+      });
     }
 
     this.init = function () {
@@ -740,7 +830,7 @@
       if (window.Lampa && Lampa.Manifest) {
         Lampa.Manifest.plugins = {
           type: 'other',
-          version: '2.0.0',
+          version: '2.1.0',
           name: 'CUB Dashboard',
           description: 'Полная настройка разделов, виджетов, персональных списков и стилей карточек главной страницы CUB',
           component: COMPONENT_NAME

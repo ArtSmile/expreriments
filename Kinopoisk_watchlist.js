@@ -2,9 +2,8 @@
   'use strict';
 
   var COMPONENT_ID = 'kinopoisk_watchlist';
-  var FILTER_CONTROLLER = 'kp_wl_filters';
   var STYLE_ID = 'kp-wl-filter-bar-style';
-  var PLUGIN_VERSION = '1.1.0';
+  var PLUGIN_VERSION = '1.1.1';
   var PAGE_SIZE = 20;
 
   // Ключи настроек и авторизации
@@ -115,7 +114,7 @@
   var PROFILE_ID_QUERY = 'query UserCanCreateKid { userProfile { ... on UserProfile { ...UserId family { canCreateKid __typename } __typename } __typename } } fragment UserId on UserProfileInterface { id { ottId kpId puid __typename } __typename }';
   var PLANNED_QUERY = 'query UserReactionMoviesPage($isAuthorized: Boolean!, $socialAlias: String!, $includeTypes: [ReactionType!]!, $limit: Int!, $offset: Int!, $orderBy: MovieReactionsOrderBy, $supportedFilterTypes: [FilterType]!, $filters: FilterValuesInput, $singleSelectFiltersLimit: Int!, $singleSelectFiltersOffset: Int!) { userProfileBySocialAlias(socialAlias: {socialAlias: $socialAlias}) { ...SocialUserProfileId userData { movieReactions(limit: $limit, offset: $offset, orderBy: $orderBy, includeTypes: $includeTypes, supportedFilterTypes: $supportedFilterTypes, filters: $filters) { ...UserReactionMoviesAvailableFilters items { ...UserReaction __typename } total limit offset __typename } __typename } __typename } } fragment ToggleFilter on BooleanFilter { id enabled name { russian __typename } __typename } fragment SingleSelectFilters on SingleSelectFilter { id name { russian __typename } hint { russian __typename } values(offset: $singleSelectFiltersOffset, limit: $singleSelectFiltersLimit) { items { name { russian __typename } selectable value __typename } __typename } __typename } fragment KpRatingValue on RatingValue { value isActive count __typename } fragment MovieForPoster on Movie { id title { russian original __typename } poster { avatarsUrl __typename } genres { id name __typename } rating { kinopoisk { ...KpRatingValue __typename } __typename } userData @include(if: $isAuthorized) { watchStatuses { watched { value __typename } __typename } __typename } viewOption { buttonText isAvailableOnline: isWatchable(filter: {anyDevice: false, anyRegion: false}) purchasabilityStatus contentPackageToBuy { billingFeatureName __typename } subscriptionBadge { image { avatarsUrl __typename } __typename } type posterWithRightholderLogo __typename } ... on Film { productionYear __typename } ... on Video { productionYear __typename } ... on TvSeries { releaseYears { start end __typename } __typename } ... on TvShow { releaseYears { start end __typename } __typename } ... on MiniSeries { releaseYears { start end __typename } __typename } __typename } fragment SocialUserProfileId on UserProfileInterface { id { kpId ottId puid __typename } __typename } fragment UserReactionMoviesAvailableFilters on PagingList_UserMovieReactions { availableFilters { ... on BooleanFilter { ...ToggleFilter __typename } ... on SingleSelectFilter { ...SingleSelectFilters __typename } __typename } __typename } fragment UserReaction on UserMovieReactions { movie { ...MovieForPoster contentId __typename } reactions(includeTypes: $includeTypes) { __typename ... on Watched { watched __typename } ... on Vote { value __typename } ... on PlannedToWatch { plannedToWatch __typename } } __typename } ';
 
-  var KP_ICON = '<svg width="239" height="239" viewBox="0 0 239 239" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M215 121.415l-99.297-6.644 90.943 36.334a106.416 106.416 0 0 0 8.354-29.69z"/><path fill="currentColor" d="M194.608 171.609C174.933 197.942 143.441 215 107.948 215 48.33 215 0 166.871 0 107.5 0 48.13 48.33 0 107.948 0c35.559 0 67.102 17.122 86.77 43.539l-90.181 48.07L162.57 32.25h-32.169L90.892 86.862V32.25H64.77v150.5h26.123v-54.524l39.509 54.524h32.169l-56.526-57.493 88.564 46.352z"/><path d="M206.646 63.895l-90.308 36.076L215 93.583a106.396 106.396 0 0 0-8.354-29.688z" fill="currentColor"/></svg>';
+  var KP_ICON = '<svg width="239" height="239" viewBox="0 0 239 239" fill="none" xmlns="http://www.w3.org/2000/svg"><path fill="#ffffff" d="M215 121.415l-99.297-6.644 90.943 36.334a106.416 106.416 0 0 0 8.354-29.69z"/><path fill="#ffffff" d="M194.608 171.609C174.933 197.942 143.441 215 107.948 215 48.33 215 0 166.871 0 107.5 0 48.13 48.33 0 107.948 0c35.559 0 67.102 17.122 86.77 43.539l-90.181 48.07L162.57 32.25h-32.169L90.892 86.862V32.25H64.77v150.5h26.123v-54.524l39.509 54.524h32.169l-56.526-57.493 88.564 46.352z"/><path fill="#ffffff" d="M206.646 63.895l-90.308 36.076L215 93.583a106.396 106.396 0 0 0-8.354-29.688z"/></svg>';
 
   var memoryList = [];
   var tmdbMap = {};
@@ -1520,7 +1519,8 @@
       bar.find('.kp-wl-counter').text(counterText);
     }
 
-    function openSelectDialog(title, options, storageKey, defaultVal, triggerEl) {
+    function openSelectDialog(title, options, storageKey, defaultVal, triggerEl, beforeOpen) {
+      if (beforeOpen) beforeOpen(triggerEl);
       var current = String(Lampa.Storage.get(storageKey, defaultVal) || defaultVal);
       var items = options.map(function (opt) {
         return {
@@ -1536,16 +1536,16 @@
         onSelect: function (chosen) {
           Lampa.Storage.set(storageKey, chosen.value, true);
           onFilterChanged(triggerEl);
-          Lampa.Controller.toggle(FILTER_CONTROLLER);
+          Lampa.Controller.toggle('content');
         },
         onBack: function () {
-          Lampa.Controller.toggle(FILTER_CONTROLLER);
+          Lampa.Controller.toggle('content');
         }
       });
     }
 
     bar.find('[data-flt="type"]').on('hover:enter', function () {
-      openSelectDialog('Тип контента', TYPE_OPTIONS, KEY_FLT_TYPE, 'all', this);
+      openSelectDialog('Тип контента', TYPE_OPTIONS, KEY_FLT_TYPE, 'all', this, onFilterChanged.markFilterFocus);
     });
 
     bar.find('[data-flt="high_rated"]').on('hover:enter', function () {
@@ -1561,11 +1561,11 @@
     });
 
     bar.find('[data-flt="genre"]').on('hover:enter', function () {
-      openSelectDialog('Жанр', KP_GENRE_OPTIONS, KEY_FLT_GENRE, 'all', this);
+      openSelectDialog('Жанр', KP_GENRE_OPTIONS, KEY_FLT_GENRE, 'all', this, onFilterChanged.markFilterFocus);
     });
 
     bar.find('[data-flt="year"]').on('hover:enter', function () {
-      openSelectDialog('Годы выхода', KP_YEAR_OPTIONS, KEY_FLT_YEAR, 'all', this);
+      openSelectDialog('Годы выхода', KP_YEAR_OPTIONS, KEY_FLT_YEAR, 'all', this, onFilterChanged.markFilterFocus);
     });
 
     bar.find('[data-flt="reset"]').on('hover:enter', function () {
@@ -1588,6 +1588,32 @@
 
       var filterBarObj = null;
       var lastFocusedChip = null;
+      var inFilterBar = false;
+      var isReady = false;
+
+      function focusFilterBar(preferredChip) {
+        if (!filterBarObj || filterBarObj.el.hasClass('hide')) return;
+        inFilterBar = true;
+        comp.scroll.reset();
+        if (preferredChip && !$(preferredChip).hasClass('hide')) {
+          lastFocusedChip = preferredChip;
+        }
+        if (!lastFocusedChip || $(lastFocusedChip).hasClass('hide')) {
+          lastFocusedChip = filterBarObj.el.find('.selector').not('.hide')[0] || false;
+        }
+        Lampa.Controller.collectionSet(filterBarObj.el);
+        Lampa.Controller.collectionFocus(lastFocusedChip, filterBarObj.el);
+      }
+
+      function focusCards() {
+        if (!comp.items || !comp.items.length) return;
+        inFilterBar = false;
+        if (!comp.last || !$.contains(comp.body, comp.last)) {
+          comp.last = comp.items[0].render(true);
+        }
+        Lampa.Controller.collectionSet(comp.body);
+        Lampa.Controller.collectionFocus(comp.last, comp.body);
+      }
 
       function rebuildGridInPlace(keepChipEl) {
         if (!comp || comp.destroyed) return;
@@ -1634,48 +1660,17 @@
             keepChipEl = filterBarObj.el.find('.selector').not('.hide')[0];
           }
           lastFocusedChip = keepChipEl;
-          if (Lampa.Controller.enabled().name === FILTER_CONTROLLER) {
-            Lampa.Controller.collectionSet(filterBarObj.el);
-            Lampa.Controller.collectionFocus(lastFocusedChip || false, filterBarObj.el);
+          inFilterBar = true;
+          if (Lampa.Controller.enabled().name === 'content') {
+            focusFilterBar(lastFocusedChip);
+          }
+        } else if (Lampa.Controller.enabled().name === 'content') {
+          if (comp.items.length > 0 && !inFilterBar) {
+            focusCards();
+          } else {
+            focusFilterBar(lastFocusedChip);
           }
         }
-      }
-
-      function registerFilterController() {
-        Lampa.Controller.add(FILTER_CONTROLLER, {
-          toggle: function () {
-            if (!filterBarObj) return;
-            comp.scroll.reset();
-            Lampa.Controller.collectionSet(filterBarObj.el);
-            if (!lastFocusedChip || $(lastFocusedChip).hasClass('hide')) {
-              lastFocusedChip = filterBarObj.el.find('.selector').not('.hide')[0] || false;
-            }
-            Lampa.Controller.collectionFocus(lastFocusedChip, filterBarObj.el);
-          },
-          left: function () {
-            if (window.Navigator && Navigator.canmove('left')) Navigator.move('left');
-            else Lampa.Controller.toggle('menu');
-          },
-          right: function () {
-            if (window.Navigator && Navigator.canmove('right')) Navigator.move('right');
-          },
-          up: function () {
-            Lampa.Controller.toggle('head');
-          },
-          down: function () {
-            if (comp.items && comp.items.length > 0) {
-              if (!comp.last || !$.contains(comp.body, comp.last)) {
-                comp.last = comp.items[0].render(true);
-              }
-              Lampa.Controller.toggle('content');
-              Lampa.Controller.collectionSet(comp.body);
-              Lampa.Controller.collectionFocus(comp.last, comp.scroll.render(true));
-            }
-          },
-          back: function () {
-            Lampa.Activity.backward();
-          }
-        });
       }
 
       comp.use({
@@ -1683,15 +1678,22 @@
           var _this = this;
           object.page = 1;
 
-          filterBarObj = buildTopFilterBar(function (clickedChip) {
+          var onFilterAction = function (clickedChip) {
             rebuildGridInPlace(clickedChip);
-          });
+          };
+          onFilterAction.markFilterFocus = function (chipEl) {
+            inFilterBar = true;
+            if (chipEl) lastFocusedChip = chipEl;
+          };
+
+          filterBarObj = buildTopFilterBar(onFilterAction);
 
           filterBarObj.el.find('.selector').on('hover:hover hover:touch', function () {
             lastFocusedChip = this;
-            var cur = Lampa.Controller.enabled().name;
-            if (cur === 'content') {
-              Lampa.Controller.toggle(FILTER_CONTROLLER);
+            if (!inFilterBar && Lampa.Controller.enabled().name === 'content') {
+              inFilterBar = true;
+              Lampa.Controller.collectionSet(filterBarObj.el);
+              if (window.Navigator && Navigator.focused) Navigator.focused(this);
             }
           });
           filterBarObj.el.find('.selector').on('hover:focus', function () {
@@ -1699,10 +1701,10 @@
           });
 
           $(this.body).before(filterBarObj.el);
-          registerFilterController();
 
           loadPersistentCache(function () {
             if (!getAccessToken()) {
+              isReady = true;
               filterBarObj.el.addClass('hide');
               _this.empty();
               startDeviceAuthFlow(function () {
@@ -1719,6 +1721,9 @@
 
               if (firstPage.results.length > 0) {
                 setTimeout(function () {
+                  if (_this.destroyed) return;
+                  inFilterBar = false;
+                  isReady = true;
                   _this.build(firstPage);
                 }, 10);
               } else {
@@ -1729,11 +1734,13 @@
                     '<div class="kp-wl-inline-empty__sub">Измените параметры фильтрации сверху или нажмите «Сбросить»</div>' +
                   '</div>'
                 );
-                _this.activity.loader(false);
-                _this.activity.toggle();
                 setTimeout(function () {
-                  Lampa.Controller.toggle(FILTER_CONTROLLER);
-                }, 20);
+                  if (_this.destroyed) return;
+                  inFilterBar = true;
+                  isReady = true;
+                  _this.activity.loader(false);
+                  _this.activity.toggle();
+                }, 10);
               }
 
               var lastSync = Number(Lampa.Storage.get(KEY_LAST_SYNC, 0)) || 0;
@@ -1743,7 +1750,7 @@
                   if (!ok) return;
                   var nextIds = memoryList.map(function (c) { return c.kinopoisk_id; }).join(',');
                   if (prevIds !== nextIds && Lampa.Activity.active() && Lampa.Activity.active().component === COMPONENT_ID) {
-                    rebuildGridInPlace(Lampa.Controller.enabled().name === FILTER_CONTROLLER ? lastFocusedChip : null);
+                    rebuildGridInPlace(inFilterBar ? lastFocusedChip : null);
                   } else if (filterBarObj) {
                     filterBarObj.updateState(getFilteredAndSortedCards().length, memoryList.length);
                   }
@@ -1753,9 +1760,12 @@
             }
 
             syncWatchlist(true, function () {
+              if (_this.destroyed) return;
               var data = getPageSlice(1);
               filterBarObj.updateState(data.total_results, memoryList.length);
+              isReady = true;
               if (data.results.length) {
+                inFilterBar = false;
                 _this.build(data);
               } else {
                 filterBarObj.el.addClass('hide');
@@ -1764,27 +1774,58 @@
             });
           });
         },
-        onStart: function () {
-          registerFilterController();
-        },
-        onToggle: function () {
-          if (this.items && this.items.length > 0) {
-            Lampa.Controller.collectionSet(this.body);
-            if (this.last && $.contains(this.body, this.last)) {
-              Lampa.Controller.collectionFocus(this.last, this.scroll.render(true));
-            }
-          } else if (filterBarObj && !filterBarObj.el.hasClass('hide')) {
-            Lampa.Controller.toggle(FILTER_CONTROLLER);
-          }
-        },
         onController: function (controller) {
+          controller.toggle = function () {
+            if (!isReady) {
+              Lampa.Controller.clear();
+              return;
+            }
+
+            comp.scroll.restorePosition();
+
+            if (comp.items && comp.items.length > 0 && !inFilterBar) {
+              focusCards();
+            } else if (filterBarObj && !filterBarObj.el.hasClass('hide')) {
+              focusFilterBar(lastFocusedChip);
+            } else {
+              Lampa.Controller.collectionSet(comp.scroll.render(true));
+              Lampa.Controller.collectionFocus(false, comp.scroll.render(true));
+            }
+
+            comp.emit('toggle');
+          };
+
           controller.up = function () {
+            if (inFilterBar) {
+              if (window.Navigator && Navigator.canmove('up')) {
+                Navigator.move('up');
+              } else {
+                Lampa.Controller.toggle('head');
+              }
+              return;
+            }
+
             if (window.Navigator && Navigator.canmove('up')) {
               Navigator.move('up');
             } else if (filterBarObj && !filterBarObj.el.hasClass('hide')) {
-              Lampa.Controller.toggle(FILTER_CONTROLLER);
+              focusFilterBar(lastFocusedChip);
             } else {
               Lampa.Controller.toggle('head');
+            }
+          };
+
+          controller.down = function () {
+            if (inFilterBar) {
+              if (window.Navigator && Navigator.canmove('down')) {
+                Navigator.move('down');
+              } else if (comp.items && comp.items.length > 0) {
+                focusCards();
+              }
+              return;
+            }
+
+            if (window.Navigator && Navigator.canmove('down')) {
+              Navigator.move('down');
             }
           };
         },
@@ -1804,10 +1845,12 @@
           });
           var cardEl = item.render(true);
           if (cardEl) {
-            $(cardEl).on('hover:hover hover:touch', function () {
-              if (Lampa.Controller.enabled().name === FILTER_CONTROLLER) {
-                comp.last = cardEl;
-                Lampa.Controller.toggle('content');
+            $(cardEl).on('hover:hover hover:touch hover:enter', function () {
+              comp.last = cardEl;
+              if (inFilterBar && Lampa.Controller.enabled().name === 'content') {
+                inFilterBar = false;
+                Lampa.Controller.collectionSet(comp.body);
+                if (window.Navigator && Navigator.focused) Navigator.focused(cardEl);
               }
             });
           }
@@ -1893,12 +1936,17 @@
     );
 
     btn.on('hover:enter', function () {
-      Lampa.Activity.push({
-        url: '',
-        title: 'Кинопоиск — Буду смотреть',
-        component: COMPONENT_ID,
-        page: 1
-      });
+      var active = Lampa.Activity.active();
+      if (active && active.component === COMPONENT_ID) {
+        Lampa.Controller.toggle('content');
+      } else {
+        Lampa.Activity.push({
+          url: '',
+          title: 'Кинопоиск — Буду смотреть',
+          component: COMPONENT_ID,
+          page: 1
+        });
+      }
     });
 
     $('.menu .menu__list').eq(0).append(btn);

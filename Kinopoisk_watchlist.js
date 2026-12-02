@@ -3,8 +3,9 @@
 
   var COMPONENT_ID = 'kinopoisk_watchlist';
   var STYLE_ID = 'kp-wl-filter-bar-style';
-  var PLUGIN_VERSION = '1.1.1';
+  var PLUGIN_VERSION = '1.2.0';
   var PAGE_SIZE = 20;
+  var UNLIMITED_PROXY_CAP = 100000;
 
   // Ключи настроек и авторизации
   var KEY_ACCESS_TOKEN = 'kp_wl_access_token';
@@ -21,10 +22,11 @@
   var KEY_LAST_SYNC = 'kp_wl_last_sync_ts';
   var KEY_FALLBACK_LIST = 'kp_wl_items_fallback';
 
-  // Ключи состояния фильтров верхней панели
+  // Ключи состояния верхней панели фильтров
   var KEY_FLT_TYPE = 'kp_wl_media_filter';
   var KEY_FLT_HIGH_RATED = 'kp_wl_flt_high_rated';
   var KEY_FLT_FOREIGN = 'kp_wl_flt_foreign';
+  var KEY_FLT_COUNTRY = 'kp_wl_flt_country';
   var KEY_FLT_GENRE = 'kp_wl_flt_genre';
   var KEY_FLT_YEAR = 'kp_wl_flt_year';
 
@@ -37,7 +39,22 @@
   var YANDEX_CLIENT_SECRET = '0e7001e272944c05ae5a0df16e3ea8bd';
   var ALLOHA_TOKEN = '04941a9a3ca3ac16e2b4327347bbc1';
 
-  // Полный список всех 31 официального жанра фильтрации Кинопоиска (из GraphQL availableFilters)
+  var TYPE_OPTIONS = [
+    { value: 'all', title: 'Все' },
+    { value: 'movie', title: 'Фильмы' },
+    { value: 'tv', title: 'Сериалы' }
+  ];
+
+  // Способы сортировки (как на сайте Кинопоиска в «Буду смотреть»)
+  var SORT_OPTIONS = [
+    { value: 'kp_order', title: 'По порядку' },
+    { value: 'rating_desc', title: 'По рейтингу' },
+    { value: 'release_desc', title: 'По дате выхода' },
+    { value: 'title_asc', title: 'По названию' },
+    { value: 'votes_desc', title: 'По количеству оценок' }
+  ];
+
+  // Все 31 официальный жанр фильтрации Кинопоиска
   var KP_GENRE_OPTIONS = [
     { value: 'all', title: 'Все жанры', stems: [], tmdbIds: [] },
     { value: 'anime', title: 'Аниме', stems: ['аниме'], tmdbIds: [] },
@@ -73,41 +90,39 @@
     { value: 'ceremony', title: 'Церемонии', stems: ['церемони'], tmdbIds: [] }
   ];
 
-  // Полный список всех официальных периодов и годов фильтрации Кинопоиска (из GraphQL availableFilters)
-  var KP_YEAR_OPTIONS = [
-    { value: 'all', title: 'Все годы' },
-    { value: '2029', title: '2029' },
-    { value: '2028', title: '2028' },
-    { value: '2027', title: '2027' },
-    { value: '2026', title: '2026' },
-    { value: '2025', title: '2025' },
-    { value: '2024', title: '2024' },
-    { value: '2023', title: '2023' },
-    { value: '2022', title: '2022' },
-    { value: '2021', title: '2021' },
-    { value: '2020-2029', title: '2020–2029' },
-    { value: '2010-2019', title: '2010–2019' },
-    { value: '2000-2009', title: '2000–2009' },
-    { value: '1990-1999', title: '1990–1999' },
-    { value: '1980-1989', title: '1980–1989' },
-    { value: '1970-1979', title: '1970–1979' },
-    { value: '1960-1969', title: '1960–1969' },
-    { value: '1950-1959', title: '1950–1959' },
-    { value: '1940-1949', title: '1940–1949' },
-    { value: '1930-1939', title: '1930–1939' },
-    { value: '1920-1929', title: '1920–1929' },
-    { value: '1910-1919', title: '1910–1919' },
-    { value: '1900-1909', title: '1900–1909' },
-    { value: '1890-1899', title: '1890–1899' },
-    { value: '1880-1889', title: '1880–1889' },
-    { value: '1870-1879', title: '1870–1879' }
-  ];
+  // Все 245 официальных стран фильтрации Кинопоиска (в точном порядке сайта: топ-10 киностран + алфавитный список)
+  var KP_COUNTRIES_RAW = 'Россия|СССР|США|Франция|Италия|Испания|Великобритания|Германия|Корея Южная|Япония|Австралия|Австрия|Азербайджан|Албания|Алжир|Американские Виргинские острова|Американское Самоа|Ангола|Андорра|Антарктида|Антигуа и Барбуда|Антильские Острова|Аргентина|Армения|Аруба|Афганистан|Багамы|Бангладеш|Барбадос|Бахрейн|Беларусь|Белиз|Бельгия|Бенин|Берег Слоновой кости|Бермуды|Бирма|Болгария|Боливия|Босния|Босния и Герцеговина|Ботсвана|Бразилия|Бруней-Даруссалам|Буркина-Фасо|Бурунди|Бутан|Вануату|Ватикан|Венгрия|Венесуэла|Виргинские Острова|Внешние малые острова США|Вьетнам|Вьетнам Северный|Габон|Гаити|Гайана|Гамбия|Гана|Гваделупа|Гватемала|Гвинея|Гвинея-Бисау|Германия (ГДР)|Германия (ФРГ)|Гибралтар|Гондурас|Гонконг|Гренада|Гренландия|Греция|Грузия|Гуам|Дания|Джибути|Доминика|Доминикана|Египет|Заир|Замбия|Западная Сахара|Зимбабве|Израиль|Индия|Индонезия|Иордания|Ирак|Иран|Ирландия|Исландия|Йемен|Кабо-Верде|Казахстан|Каймановы острова|Камбоджа|Камерун|Канада|Катар|Кения|Кипр|Кирибати|Китай|Колумбия|Коморы|Конго|Конго (ДРК)|Корея|Корея Северная|Косово|Коста-Рика|Кот-д’Ивуар|Куба|Кувейт|Кыргызстан|Лаос|Латвия|Лесото|Либерия|Ливан|Ливия|Литва|Лихтенштейн|Люксембург|Маврикий|Мавритания|Мадагаскар|Макао|Македония|Малави|Малайзия|Мали|Мальдивы|Мальта|Марокко|Мартиника|Маршалловы острова|Масаи|Мексика|Мелкие отдаленные острова США|Мозамбик|Молдова|Монако|Монголия|Монтсеррат|Мьянма|Намибия|Непал|Нигер|Нигерия|Нидерланды|Никарагуа|Новая Зеландия|Новая Каледония|Норвегия|ОАЭ|Оккупированная Палестинская территория|Оман|Остров Мэн|Остров Святой Елены|Острова Кука|острова Теркс и Кайкос|Пакистан|Палау|Палестина|Панама|Папуа - Новая Гвинея|Парагвай|Перу|Польша|Португалия|Пуэрто Рико|Реюньон|Российская империя|Руанда|Румыния|Сальвадор|Самоа|Сан-Марино|Сан-Томе и Принсипи|Саудовская Аравия|Северная Македония|Сейшельские острова|Сенегал|Сент-Винсент и Гренадины|Сент-Китс и Невис|Сент-Люсия|Сербия|Сербия и Черногория|Сиам|Сингапур|Сирия|Словакия|Словения|Соломоновы Острова|Сомали|Судан|Суринам|Сьерра-Леоне|Таджикистан|Таиланд|Тайвань|Танзания|Тимор-Лесте|Того|Тонга|Тринидад и Тобаго|Тувалу|Тунис|Туркменистан|Турция|Уганда|Узбекистан|Украина|Уоллис и Футуна|Уругвай|Фарерские острова|Федеративные Штаты Микронезии|Фиджи|Филиппины|Финляндия|Фолклендские острова|Французская Гвиана|Французская Полинезия|Хорватия|ЦАР|Чад|Черногория|Чехия|Чехословакия|Чили|Швейцария|Швеция|Шпицберген и Ян-Майен|Шри-Ланка|Эквадор|Экваториальная Гвинея|Эритрея|Эсватини|Эстония|Эфиопия|ЮАР|Югославия|Югославия (ФР)|Ямайка';
 
-  var TYPE_OPTIONS = [
-    { value: 'all', title: 'Все' },
-    { value: 'movie', title: 'Фильмы' },
-    { value: 'tv', title: 'Сериалы' }
-  ];
+  var KP_COUNTRY_OPTIONS = [{ value: 'all', title: 'Все страны' }].concat(
+    KP_COUNTRIES_RAW.split('|').map(function (c) {
+      return { value: c, title: c };
+    })
+  );
+
+  // Сопоставление ISO-кодов стран TMDB -> русские названия Кинопоиска (фолбэк до фонового обогащения карточек)
+  var ISO_TO_KP_COUNTRY = {
+    RU: 'россия', SU: 'ссср', US: 'сша', FR: 'франция', IT: 'италия', ES: 'испания',
+    GB: 'великобритания', UK: 'великобритания', DE: 'германия', KR: 'корея южная',
+    JP: 'япония', AU: 'австралия', AT: 'австрия', BE: 'бельгия', BR: 'бразилия',
+    HU: 'венгрия', HK: 'гонконг', GR: 'греция', DK: 'дания', IL: 'израиль',
+    IN: 'индия', IE: 'ирландия', IS: 'исландия', KZ: 'казахстан', CA: 'канада',
+    CN: 'китай', CO: 'колумбия', MX: 'мексика', NL: 'нидерланды', NZ: 'новая зеландия',
+    NO: 'норвегия', AE: 'оаэ', PL: 'польша', PT: 'португалия', RO: 'румыния',
+    RS: 'сербия', SG: 'сингапур', TH: 'таиланд', TW: 'тайвань', TR: 'турция',
+    UA: 'украина', BY: 'беларусь', PH: 'филиппины', FI: 'финляндия', CZ: 'чехия',
+    CL: 'чили', CH: 'швейцария', SE: 'швеция', EE: 'эстония', ZA: 'юар', AR: 'аргентина'
+  };
+
+  // Все 25 официальных периодов и годов фильтрации Кинопоиска
+  var KP_YEAR_OPTIONS = (function () {
+    var list = [{ value: 'all', title: 'Все годы' }];
+    var y, d;
+    for (y = 2029; y >= 2021; y--) list.push({ value: String(y), title: String(y) });
+    for (d = 2020; d >= 1870; d -= 10) {
+      list.push({ value: d + '-' + (d + 9), title: d + '–' + (d + 9) });
+    }
+    return list;
+  })();
 
   // Allowlisted GraphQL-запросы Кинопоиска (для прямого режима на Android TV APK без прокси)
   var GRAPHQL_URL = 'https://graphql.kinopoisk.ru/graphql/';
@@ -125,121 +140,35 @@
   var pollTimer = null;
 
   // =========================================================================
-  // Стили верхней панели фильтров
+  // Стили верхней панели фильтров и сортировки
   // =========================================================================
 
   function injectFilterBarStyles() {
     if (document.getElementById(STYLE_ID)) return;
 
     var css = [
-      '.kp-wl-toolbar {',
-      '  display: flex;',
-      '  flex-wrap: wrap;',
-      '  align-items: center;',
-      '  gap: 0.65em;',
-      '  padding: 0.4em 1.5em 1.25em 1.5em;',
-      '}',
-      '.kp-wl-chip {',
-      '  display: inline-flex;',
-      '  align-items: center;',
-      '  gap: 0.5em;',
-      '  padding: 0.55em 1em;',
-      '  border-radius: 2em;',
-      '  background: rgba(255, 255, 255, 0.1);',
-      '  color: #fff;',
-      '  font-size: 1.05em;',
-      '  line-height: 1.2;',
-      '  cursor: pointer;',
-      '  user-select: none;',
-      '  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;',
-      '  border: 1px solid rgba(255, 255, 255, 0.08);',
-      '}',
-      '.kp-wl-chip--active {',
-      '  background: rgba(255, 219, 77, 0.2);',
-      '  border-color: rgba(255, 219, 77, 0.55);',
-      '  color: #ffdb4d;',
-      '}',
-      '.kp-wl-chip.focus {',
-      '  background: #fff !important;',
-      '  color: #111 !important;',
-      '  border-color: #fff !important;',
-      '  transform: scale(1.04);',
-      '}',
-      '.kp-wl-chip__label {',
-      '  opacity: 0.72;',
-      '}',
-      '.kp-wl-chip.focus .kp-wl-chip__label,',
-      '.kp-wl-chip--active .kp-wl-chip__label {',
-      '  opacity: 0.9;',
-      '}',
-      '.kp-wl-chip__val {',
-      '  font-weight: 600;',
-      '}',
-      '.kp-wl-chip__arrow {',
-      '  font-size: 0.75em;',
-      '  opacity: 0.65;',
-      '  margin-left: 0.1em;',
-      '}',
-      '.kp-wl-check {',
-      '  display: inline-flex;',
-      '  align-items: center;',
-      '  justify-content: center;',
-      '  width: 1.1em;',
-      '  height: 1.1em;',
-      '  border-radius: 0.28em;',
-      '  border: 0.13em solid rgba(255, 255, 255, 0.6);',
-      '  box-sizing: border-box;',
-      '  flex-shrink: 0;',
-      '}',
-      '.kp-wl-chip--active .kp-wl-check {',
-      '  background: #ffdb4d;',
-      '  border-color: #ffdb4d;',
-      '}',
-      '.kp-wl-chip.focus .kp-wl-check {',
-      '  border-color: #111;',
-      '}',
-      '.kp-wl-chip--active.focus .kp-wl-check {',
-      '  background: #111;',
-      '  border-color: #111;',
-      '}',
-      '.kp-wl-check svg {',
-      '  width: 0.75em;',
-      '  height: 0.75em;',
-      '  opacity: 0;',
-      '}',
-      '.kp-wl-chip--active .kp-wl-check svg {',
-      '  opacity: 1;',
-      '  color: #111;',
-      '}',
-      '.kp-wl-chip--active.focus .kp-wl-check svg {',
-      '  color: #fff;',
-      '}',
-      '.kp-wl-chip--reset {',
-      '  background: rgba(255, 90, 90, 0.18);',
-      '  border-color: rgba(255, 90, 90, 0.4);',
-      '  color: #ff9a9a;',
-      '}',
-      '.kp-wl-counter {',
-      '  margin-left: auto;',
-      '  font-size: 0.98em;',
-      '  opacity: 0.6;',
-      '  padding: 0.3em 0.4em;',
-      '  white-space: nowrap;',
-      '}',
-      '.kp-wl-inline-empty {',
-      '  width: 100%;',
-      '  text-align: center;',
-      '  padding: 4em 1.5em;',
-      '  opacity: 0.75;',
-      '}',
-      '.kp-wl-inline-empty__title {',
-      '  font-size: 1.5em;',
-      '  margin-bottom: 0.4em;',
-      '}',
-      '.kp-wl-inline-empty__sub {',
-      '  font-size: 1.05em;',
-      '  opacity: 0.7;',
-      '}'
+      '.kp-wl-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:0.6em;padding:0.4em 1.5em 1.25em 1.5em;}',
+      '.kp-wl-chip{display:inline-flex;align-items:center;gap:0.48em;padding:0.52em 0.95em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.02em;line-height:1.2;cursor:pointer;user-select:none;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.08);}',
+      '.kp-wl-chip--sort{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18);}',
+      '.kp-wl-chip--active{background:rgba(255,219,77,0.2);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
+      '.kp-wl-chip.focus{background:#fff!important;color:#111!important;border-color:#fff!important;transform:scale(1.04);}',
+      '.kp-wl-chip__label{opacity:0.72;}',
+      '.kp-wl-chip.focus .kp-wl-chip__label,.kp-wl-chip--active .kp-wl-chip__label{opacity:0.9;}',
+      '.kp-wl-chip__val{font-weight:600;}',
+      '.kp-wl-chip__arrow{font-size:0.75em;opacity:0.65;margin-left:0.08em;}',
+      '.kp-wl-sort-ico{width:0.95em;height:0.95em;opacity:0.8;flex-shrink:0;}',
+      '.kp-wl-check{display:inline-flex;align-items:center;justify-content:center;width:1.1em;height:1.1em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);box-sizing:border-box;flex-shrink:0;}',
+      '.kp-wl-chip--active .kp-wl-check{background:#ffdb4d;border-color:#ffdb4d;}',
+      '.kp-wl-chip.focus .kp-wl-check{border-color:#111;}',
+      '.kp-wl-chip--active.focus .kp-wl-check{background:#111;border-color:#111;}',
+      '.kp-wl-check svg{width:0.75em;height:0.75em;opacity:0;}',
+      '.kp-wl-chip--active .kp-wl-check svg{opacity:1;color:#111;}',
+      '.kp-wl-chip--active.focus .kp-wl-check svg{color:#fff;}',
+      '.kp-wl-chip--reset{background:rgba(255,90,90,0.18);border-color:rgba(255,90,90,0.4);color:#ff9a9a;}',
+      '.kp-wl-counter{margin-left:auto;font-size:0.98em;opacity:0.6;padding:0.3em 0.4em;white-space:nowrap;}',
+      '.kp-wl-inline-empty{width:100%;text-align:center;padding:4em 1.5em;opacity:0.75;}',
+      '.kp-wl-inline-empty__title{font-size:1.5em;margin-bottom:0.4em;}',
+      '.kp-wl-inline-empty__sub{font-size:1.05em;opacity:0.7;}'
     ].join('\n');
 
     var style = document.createElement('style');
@@ -250,7 +179,7 @@
   }
 
   // =========================================================================
-  // Утилиты и работа с кэшем (IndexedDB + in-memory фолбэк)
+  // Утилиты и работа с кэшем (IndexedDB + фолбэк)
   // =========================================================================
 
   function getBoolStorage(key, defVal) {
@@ -258,6 +187,15 @@
     if (val === true || val === 'true' || val === 1 || val === '1') return true;
     if (val === false || val === 'false' || val === 0 || val === '0') return false;
     return Boolean(defVal);
+  }
+
+  function getNormalizedSortMode() {
+    var raw = String(Lampa.Storage.get(KEY_SORT_MODE, 'kp_order') || 'kp_order');
+    if (raw === 'year_desc') return 'release_desc';
+    for (var i = 0; i < SORT_OPTIONS.length; i++) {
+      if (SORT_OPTIONS[i].value === raw) return raw;
+    }
+    return 'kp_order';
   }
 
   function generateUuid() {
@@ -272,19 +210,12 @@
           var h = bytes[i].toString(16);
           hex.push(h.length === 1 ? '0' + h : h);
         }
-        return (
-          hex.slice(0, 4).join('') + '-' +
-          hex.slice(4, 6).join('') + '-' +
-          hex.slice(6, 8).join('') + '-' +
-          hex.slice(8, 10).join('') + '-' +
-          hex.slice(10, 16).join('')
-        );
+        return hex.slice(0, 4).join('') + '-' + hex.slice(4, 6).join('') + '-' + hex.slice(6, 8).join('') + '-' + hex.slice(8, 10).join('') + '-' + hex.slice(10, 16).join('');
       }
     } catch (e) {}
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
       var r = (Math.random() * 16) | 0;
-      var v = c === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
     });
   }
 
@@ -298,6 +229,9 @@
         Lampa.Storage.set(KEY_EMAIL, Lampa.Storage.get('kinopoisk_email', ''), true);
       }
     }
+    if (Lampa.Storage.get(KEY_SORT_MODE, '') === 'year_desc') {
+      Lampa.Storage.set(KEY_SORT_MODE, 'release_desc', true);
+    }
   }
 
   function loadPersistentCache(done) {
@@ -309,8 +243,7 @@
     if (Lampa.Cache && Lampa.Cache.getData) {
       var pending = 2;
       var finish = function () {
-        pending--;
-        if (pending === 0) {
+        if (--pending === 0) {
           cacheLoaded = true;
           if (done) done();
         }
@@ -318,8 +251,7 @@
 
       Lampa.Cache.getData('other', IDB_LIST_KEY, 60 * 24 * 90)
         .then(function (list) {
-          if (Array.isArray(list) && list.length) memoryList = list;
-          else memoryList = Lampa.Storage.get(KEY_FALLBACK_LIST, '[]') || [];
+          memoryList = Array.isArray(list) && list.length ? list : (Lampa.Storage.get(KEY_FALLBACK_LIST, '[]') || []);
           finish();
         })
         .catch(function () {
@@ -332,9 +264,7 @@
           if (map && typeof map === 'object') tmdbMap = map;
           finish();
         })
-        .catch(function () {
-          finish();
-        });
+        .catch(finish);
     } else {
       memoryList = Lampa.Storage.get(KEY_FALLBACK_LIST, '[]') || [];
       cacheLoaded = true;
@@ -347,7 +277,7 @@
       Lampa.Cache.rewriteData('other', IDB_LIST_KEY, memoryList).catch(function () {});
     } else {
       try {
-        Lampa.Storage.set(KEY_FALLBACK_LIST, memoryList.slice(0, 100), true);
+        Lampa.Storage.set(KEY_FALLBACK_LIST, memoryList.slice(0, 300), true);
       } catch (e) {}
     }
   }
@@ -359,7 +289,7 @@
   }
 
   // =========================================================================
-  // Авторизация Яндекс OAuth (Device Flow с автоопросом токена)
+  // Авторизация Яндекс OAuth (Device Flow)
   // =========================================================================
 
   function stopPolling() {
@@ -385,38 +315,21 @@
       'https://login.yandex.ru/info?format=json',
       function (data) {
         var email = data && (data.default_email || data.login) ? (data.default_email || data.login) : '';
-        if (email) {
-          Lampa.Storage.set(KEY_EMAIL, email, true);
-        }
+        if (email) Lampa.Storage.set(KEY_EMAIL, email, true);
         if (callback) callback(email);
       },
       function () {
         if (callback) callback('');
       },
       false,
-      {
-        type: 'GET',
-        headers: {
-          Authorization: 'OAuth ' + token
-        }
-      }
+      { type: 'GET', headers: { Authorization: 'OAuth ' + token } }
     );
   }
 
   function exchangeOrRefreshToken(codeOrRefresh, isRefresh, onSuccess, onError, silentPending) {
     var payload = isRefresh
-      ? {
-          grant_type: 'refresh_token',
-          refresh_token: codeOrRefresh,
-          client_id: YANDEX_CLIENT_ID,
-          client_secret: YANDEX_CLIENT_SECRET
-        }
-      : {
-          grant_type: 'device_code',
-          code: codeOrRefresh,
-          client_id: YANDEX_CLIENT_ID,
-          client_secret: YANDEX_CLIENT_SECRET
-        };
+      ? { grant_type: 'refresh_token', refresh_token: codeOrRefresh, client_id: YANDEX_CLIENT_ID, client_secret: YANDEX_CLIENT_SECRET }
+      : { grant_type: 'device_code', code: codeOrRefresh, client_id: YANDEX_CLIENT_ID, client_secret: YANDEX_CLIENT_SECRET };
 
     var net = new Lampa.Reguest();
     net.timeout(12000);
@@ -426,9 +339,7 @@
         if (data && data.access_token) {
           stopPolling();
           Lampa.Storage.set(KEY_ACCESS_TOKEN, data.access_token, true);
-          if (data.refresh_token) {
-            Lampa.Storage.set(KEY_REFRESH_TOKEN, data.refresh_token, true);
-          }
+          if (data.refresh_token) Lampa.Storage.set(KEY_REFRESH_TOKEN, data.refresh_token, true);
           var expiresSec = Number(data.expires_in) || 31536000;
           Lampa.Storage.set(KEY_TOKEN_EXPIRES, Date.now() + expiresSec * 1000, true);
           fetchUserEmail(function () {
@@ -437,19 +348,15 @@
             }
           });
           if (onSuccess) onSuccess(data.access_token);
-        } else {
-          if (!silentPending && onError) onError((data && data.error_description) || 'Не удалось получить токен');
+        } else if (!silentPending && onError) {
+          onError((data && data.error_description) || 'Не удалось получить токен');
         }
       },
       function (xhr) {
         var errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
         var errCode = errJson && errJson.error ? errJson.error : '';
-        if (silentPending && (errCode === 'authorization_pending' || errCode === 'slow_down')) {
-          return;
-        }
-        if (onError) {
-          onError((errJson && errJson.error_description) || 'Ожидание подтверждения кода на ya.ru/device');
-        }
+        if (silentPending && (errCode === 'authorization_pending' || errCode === 'slow_down')) return;
+        if (onError) onError((errJson && errJson.error_description) || 'Ожидание подтверждения кода на ya.ru/device');
       },
       payload
     );
@@ -464,17 +371,7 @@
     var expires = Number(Lampa.Storage.get(KEY_TOKEN_EXPIRES, 0)) || 0;
     var refresh = String(Lampa.Storage.get(KEY_REFRESH_TOKEN, '') || '').trim();
     if (expires > 0 && expires < Date.now() + 60000 && refresh) {
-      exchangeOrRefreshToken(
-        refresh,
-        true,
-        function (newToken) {
-          callback(newToken);
-        },
-        function () {
-          callback(token);
-        },
-        true
-      );
+      exchangeOrRefreshToken(refresh, true, callback, function () { callback(token); }, true);
       return;
     }
     callback(token);
@@ -529,15 +426,7 @@
             Lampa.Controller.toggle(prevController);
           },
           onSelect: function () {
-            exchangeOrRefreshToken(
-              data.device_code,
-              false,
-              finishSuccess,
-              function (msg) {
-                Lampa.Noty.show(msg);
-              },
-              false
-            );
+            exchangeOrRefreshToken(data.device_code, false, finishSuccess, function (msg) { Lampa.Noty.show(msg); }, false);
           }
         });
 
@@ -552,26 +441,19 @@
           : 'Ошибка соединения с oauth.yandex.ru';
         Lampa.Noty.show(msg);
       },
-      {
-        client_id: YANDEX_CLIENT_ID,
-        device_id: deviceId,
-        device_name: 'Lampa TV'
-      }
+      { client_id: YANDEX_CLIENT_ID, device_id: deviceId, device_name: 'Lampa TV' }
     );
   }
 
   // =========================================================================
-  // Получение списка «Буду смотреть»
+  // Получение списка «Буду смотреть» (без скрытого потолка в 1000 элементов)
   // =========================================================================
 
   function getConfiguredProxyUrl() {
     var custom = String(Lampa.Storage.get(KEY_PROXY_URL, '') || '').trim();
     if (custom) return custom;
-
     var host = window.location && window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1') {
-      return window.location.origin + '/__kp_proxy';
-    }
+    if (host === 'localhost' || host === '127.0.0.1') return window.location.origin + '/__kp_proxy';
     return '';
   }
 
@@ -584,14 +466,11 @@
     var ruTitle = m.title && m.title.russian ? String(m.title.russian).trim() : '';
     var origTitle = m.title && m.title.original ? String(m.title.original).trim() : '';
     var year = m.productionYear || (m.releaseYears && m.releaseYears.start) || '';
-    var kpRating = m.rating && m.rating.kinopoisk && m.rating.kinopoisk.value
-      ? Number(m.rating.kinopoisk.value).toFixed(1)
-      : '';
+    var kpObj = m.rating && m.rating.kinopoisk ? m.rating.kinopoisk : null;
+    var kpRating = kpObj && kpObj.value ? Number(kpObj.value).toFixed(1) : '';
+    var kpVotes = kpObj && kpObj.count ? Number(kpObj.count) : 0;
     var avatar = m.poster && m.poster.avatarsUrl ? String(m.poster.avatarsUrl) : '';
-    var posterUrl = '';
-    if (avatar) {
-      posterUrl = (avatar.indexOf('//') === 0 ? 'https:' + avatar : avatar).replace(/\/+$/, '') + '/300x450';
-    }
+    var posterUrl = avatar ? (avatar.indexOf('//') === 0 ? 'https:' + avatar : avatar).replace(/\/+$/, '') + '/300x450' : '';
 
     var kpGenres = [];
     if (Array.isArray(m.genres)) {
@@ -607,6 +486,7 @@
       year: year ? String(year) : '',
       isSerial: isSerial,
       kpRating: kpRating,
+      kpVotes: kpVotes,
       posterUrl: posterUrl,
       kpGenres: kpGenres.join(', ')
     };
@@ -614,7 +494,7 @@
 
   function fetchDirectAndroidWatchlist(token, maxLimit, onSuccess, onError) {
     var net = new Lampa.Reguest();
-    net.timeout(20000);
+    net.timeout(25000);
 
     var headers = {
       'Content-Type': 'application/json',
@@ -655,12 +535,8 @@
       runMethod(
         GRAPHQL_URL + '?operationName=UserReactionMoviesPage',
         function (resp) {
-          var mr =
-            resp &&
-            resp.data &&
-            resp.data.userProfileBySocialAlias &&
-            resp.data.userProfileBySocialAlias.userData &&
-            resp.data.userProfileBySocialAlias.userData.movieReactions;
+          var mr = resp && resp.data && resp.data.userProfileBySocialAlias &&
+            resp.data.userProfileBySocialAlias.userData && resp.data.userProfileBySocialAlias.userData.movieReactions;
 
           if (!mr) {
             onError('Кинопоиск не вернул список «Буду смотреть»');
@@ -679,11 +555,7 @@
           if (rawItems.length === 20 && acc.length < cap) {
             fetchAllPages(kpId, offset + 20, acc);
           } else {
-            onSuccess({
-              kpId: String(kpId),
-              total: total,
-              items: maxLimit > 0 ? acc.slice(0, maxLimit) : acc
-            });
+            onSuccess({ kpId: String(kpId), total: total, items: maxLimit > 0 ? acc.slice(0, maxLimit) : acc });
           }
         },
         function () {
@@ -700,12 +572,6 @@
       return;
     }
 
-    var profileBody = JSON.stringify({
-      operationName: 'UserCanCreateKid',
-      query: PROFILE_ID_QUERY,
-      variables: {}
-    });
-
     runMethod(
       GRAPHQL_URL + '?operationName=UserCanCreateKid',
       function (resp) {
@@ -721,7 +587,7 @@
       function () {
         onError('В браузере требуется указать адрес вашего Google Apps Script прокси в Настройках → Кинопоиск');
       },
-      profileBody,
+      JSON.stringify({ operationName: 'UserCanCreateKid', query: PROFILE_ID_QUERY, variables: {} }),
       { type: 'POST', dataType: 'json', headers: headers }
     );
   }
@@ -745,18 +611,20 @@
         return;
       }
 
+      // При выбранном «Без лимита» (0) передаём в прокси явный высокий потолок (100000),
+      // чтобы уже развёрнутый у пользователя Google Apps Script не срабатывал по ветке Math.min(total, 1000)
+      var effectiveProxyLimit = maxLimit > 0 ? maxLimit : UNLIMITED_PROXY_CAP;
       var savedKpId = String(Lampa.Storage.get(KEY_KP_USER_ID, '') || '').trim();
       var sep = proxyUrl.indexOf('?') === -1 ? '?' : '&';
       var fullUrl =
-        proxyUrl +
-        sep +
+        proxyUrl + sep +
         'oauth=' + encodeURIComponent(token) +
-        '&limit=' + encodeURIComponent(String(maxLimit)) +
+        '&limit=' + encodeURIComponent(String(effectiveProxyLimit)) +
         (savedKpId ? '&kp_id=' + encodeURIComponent(savedKpId) : '') +
         '&_t=' + Date.now();
 
       var net = new Lampa.Reguest();
-      net.timeout(45000);
+      net.timeout(120000);
       net.silent(
         fullUrl,
         function (data) {
@@ -765,37 +633,30 @@
             onSuccess({
               kpId: data.kpId || savedKpId,
               total: Number(data.total) || data.items.length,
-              items: data.items
+              items: maxLimit > 0 ? data.items.slice(0, maxLimit) : data.items
             });
             return;
           }
 
           if (data && data.data && data.data.userProfile && data.data.userProfile.userData && data.data.userProfile.userData.plannedToWatch) {
             var legacy = data.data.userProfile.userData.plannedToWatch.movies;
-            var mapped = (legacy.items || [])
-              .map(function (it) {
-                if (!it || !it.movie) return null;
-                return {
-                  kp_id: String(it.movie.id),
-                  russianTitle: (it.movie.title && (it.movie.title.localized || it.movie.title.russian || it.movie.title.original)) || '',
-                  originalTitle: (it.movie.title && (it.movie.title.original || it.movie.title.localized)) || '',
-                  year: '',
-                  isSerial: false,
-                  kpRating: '',
-                  posterUrl: ''
-                };
-              })
-              .filter(Boolean);
-            onSuccess({
-              kpId: savedKpId,
-              total: Number(legacy.total) || mapped.length,
-              items: mapped
-            });
+            var mapped = (legacy.items || []).map(function (it) {
+              if (!it || !it.movie) return null;
+              return {
+                kp_id: String(it.movie.id),
+                russianTitle: (it.movie.title && (it.movie.title.localized || it.movie.title.russian || it.movie.title.original)) || '',
+                originalTitle: (it.movie.title && (it.movie.title.original || it.movie.title.localized)) || '',
+                year: '',
+                isSerial: false,
+                kpRating: '',
+                posterUrl: ''
+              };
+            }).filter(Boolean);
+            onSuccess({ kpId: savedKpId, total: Number(legacy.total) || mapped.length, items: mapped });
             return;
           }
 
-          var errMsg = (data && data.error) || 'Прокси вернул некорректный ответ';
-          onError(errMsg);
+          onError((data && data.error) || 'Прокси вернул некорректный ответ');
         },
         function () {
           onError('Не удалось подключиться к прокси Apps Script. Проверьте URL в настройках');
@@ -805,7 +666,7 @@
   }
 
   // =========================================================================
-  // Мгновенная сборка карточек + обогащение метаданными Alloha / TMDB
+  // Сборка карточек + фоновое обогащение метаданными Alloha / TMDB
   // =========================================================================
 
   function buildFallbackCard(raw) {
@@ -817,7 +678,9 @@
       poster: raw.posterUrl || './img/img_broken.svg',
       img: raw.posterUrl || './img/img_broken.svg',
       vote_average: raw.kpRating ? parseFloat(raw.kpRating) : 0,
+      vote_count: Number(raw.kpVotes || raw.ratingCount) || 0,
       kp_rating: raw.kpRating || '',
+      kp_votes: Number(raw.kpVotes || raw.ratingCount) || 0,
       kp_year: raw.year ? Number(raw.year) : 0,
       kp_is_serial: Boolean(raw.isSerial),
       kp_genres: raw.kpGenres || '',
@@ -840,30 +703,22 @@
   function mergeTmdbWithKpMeta(tmdbItem, raw, allohaMeta) {
     var card = {};
     for (var k in tmdbItem) {
-      if (Object.prototype.hasOwnProperty.call(tmdbItem, k)) {
-        card[k] = tmdbItem[k];
-      }
+      if (Object.prototype.hasOwnProperty.call(tmdbItem, k)) card[k] = tmdbItem[k];
     }
 
     card.kinopoisk_id = String(raw.kp_id);
     card.source = 'tmdb';
 
-    if (raw.kpRating) {
-      card.kp_rating = raw.kpRating;
-    } else if (allohaMeta && allohaMeta.rating_kp && !card.kp_rating) {
-      card.kp_rating = Number(allohaMeta.rating_kp).toFixed(1);
-    }
-    if (allohaMeta && allohaMeta.rating_imdb && !card.imdb_rating) {
-      card.imdb_rating = Number(allohaMeta.rating_imdb).toFixed(1);
-    }
-    if (raw.year) {
-      card.kp_year = Number(raw.year) || card.kp_year || 0;
-    } else if (allohaMeta && allohaMeta.year && !card.kp_year) {
-      card.kp_year = Number(allohaMeta.year) || 0;
-    }
-    if (typeof raw.isSerial === 'boolean') {
-      card.kp_is_serial = raw.isSerial;
-    }
+    if (raw.kpRating) card.kp_rating = raw.kpRating;
+    else if (allohaMeta && allohaMeta.rating_kp && !card.kp_rating) card.kp_rating = Number(allohaMeta.rating_kp).toFixed(1);
+
+    if (raw.kpVotes || raw.ratingCount) card.kp_votes = Number(raw.kpVotes || raw.ratingCount) || card.kp_votes || 0;
+    if (allohaMeta && allohaMeta.rating_imdb && !card.imdb_rating) card.imdb_rating = Number(allohaMeta.rating_imdb).toFixed(1);
+
+    if (raw.year) card.kp_year = Number(raw.year) || card.kp_year || 0;
+    else if (allohaMeta && allohaMeta.year && !card.kp_year) card.kp_year = Number(allohaMeta.year) || 0;
+
+    if (typeof raw.isSerial === 'boolean') card.kp_is_serial = raw.isSerial;
 
     if (allohaMeta) {
       if (allohaMeta.country) card.kp_country = String(allohaMeta.country);
@@ -893,57 +748,33 @@
     net.timeout(10000);
 
     function searchTmdbByTitle(isTv, queryTitle, year, done) {
-      if (!queryTitle) {
-        done(null);
-        return;
-      }
+      if (!queryTitle) { done(null); return; }
       var media = isTv ? 'tv' : 'movie';
       var yearParam = year ? (isTv ? '&first_air_date_year=' + year : '&year=' + year) : '';
       var q = 'search/' + media + '?query=' + encodeURIComponent(queryTitle) + yearParam + '&language=ru&api_key=' + Lampa.TMDB.key();
       net.silent(
         Lampa.TMDB.api(q),
-        function (res) {
-          var hit = res && Array.isArray(res.results) && res.results[0] ? res.results[0] : null;
-          done(hit);
-        },
-        function () {
-          done(null);
-        }
+        function (res) { done(res && Array.isArray(res.results) && res.results[0] ? res.results[0] : null); },
+        function () { done(null); }
       );
     }
 
     function fetchTmdbDirectById(media, tmdbId, done) {
-      var q = media + '/' + tmdbId + '?language=ru&api_key=' + Lampa.TMDB.key();
       net.silent(
-        Lampa.TMDB.api(q),
-        function (res) {
-          if (res && res.id) done(res);
-          else done(null);
-        },
-        function () {
-          done(null);
-        }
+        Lampa.TMDB.api(media + '/' + tmdbId + '?language=ru&api_key=' + Lampa.TMDB.key()),
+        function (res) { done(res && res.id ? res : null); },
+        function () { done(null); }
       );
     }
 
     function findByImdbId(imdbId, done) {
-      if (!imdbId) {
-        done(null);
-        return;
-      }
-      var q = 'find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id&language=ru&api_key=' + Lampa.TMDB.key();
+      if (!imdbId) { done(null); return; }
       net.silent(
-        Lampa.TMDB.api(q),
+        Lampa.TMDB.api('find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id&language=ru&api_key=' + Lampa.TMDB.key()),
         function (res) {
-          var hit =
-            (res && res.movie_results && res.movie_results[0]) ||
-            (res && res.tv_results && res.tv_results[0]) ||
-            null;
-          done(hit);
+          done((res && res.movie_results && res.movie_results[0]) || (res && res.tv_results && res.tv_results[0]) || null);
         },
-        function () {
-          done(null);
-        }
+        function () { done(null); }
       );
     }
 
@@ -952,7 +783,6 @@
       function (alloha) {
         var d = alloha && alloha.data ? alloha.data : null;
 
-        // Если сама карточка TMDB уже была в кэше с v1.0.0 — просто дозаписываем точные жанры и страны КП без лишнего запроса к TMDB!
         if (tmdbMap[kpId] && tmdbMap[kpId].id && !tmdbMap[kpId].kp_fallback) {
           var upgraded = mergeTmdbWithKpMeta(tmdbMap[kpId], raw, d || {});
           upgraded.kp_meta_v2 = true;
@@ -1000,11 +830,8 @@
         } else {
           searchTmdbByTitle(isTv, searchTitle, year, function (hit) {
             if (hit) finalize(hit);
-            else if (raw.russianTitle && raw.russianTitle !== searchTitle) {
-              searchTmdbByTitle(isTv, raw.russianTitle, year, finalize);
-            } else {
-              finalize(null);
-            }
+            else if (raw.russianTitle && raw.russianTitle !== searchTitle) searchTmdbByTitle(isTv, raw.russianTitle, year, finalize);
+            else finalize(null);
           });
         }
       },
@@ -1038,10 +865,18 @@
       return;
     }
 
+    // Индекс позиций по kp_id для O(1) обновления без линейного перебора при 3000+ карточках
+    var indexByKpId = {};
+    for (var m = 0; m < memoryList.length; m++) {
+      if (memoryList[m] && memoryList[m].kinopoisk_id) {
+        indexByKpId[String(memoryList[m].kinopoisk_id)] = m;
+      }
+    }
+
     enrichRunning = true;
     var idx = 0;
     var active = 0;
-    var concurrency = 4;
+    var concurrency = 6;
     var updatedCount = 0;
 
     function pump() {
@@ -1058,14 +893,19 @@
         (function (rawItem) {
           active++;
           resolveSingleKpItemToTmdb(rawItem, function (resolvedCard) {
-            for (var i = 0; i < memoryList.length; i++) {
-              if (String(memoryList[i].kinopoisk_id) === String(rawItem.kp_id)) {
-                memoryList[i] = resolvedCard;
-                break;
+            var pos = indexByKpId[String(rawItem.kp_id)];
+            if (typeof pos === 'number' && memoryList[pos] && String(memoryList[pos].kinopoisk_id) === String(rawItem.kp_id)) {
+              memoryList[pos] = resolvedCard;
+            } else {
+              for (var i = 0; i < memoryList.length; i++) {
+                if (String(memoryList[i].kinopoisk_id) === String(rawItem.kp_id)) {
+                  memoryList[i] = resolvedCard;
+                  break;
+                }
               }
             }
             updatedCount++;
-            if (updatedCount % 20 === 0) {
+            if (updatedCount % 50 === 0) {
               saveTmdbMapCache();
               saveListCache();
             }
@@ -1079,7 +919,6 @@
     pump();
   }
 
-  // Если список был загружен в v1.0.0 и открывается из кэша — тихо дообогатим страны/жанры КП
   function backfillMetaForCachedListIfNeeded() {
     if (!memoryList.length || enrichRunning) return;
     var missing = [];
@@ -1093,39 +932,35 @@
           year: String(c.kp_year || c.release_date || c.first_air_date || '').slice(0, 4),
           isSerial: Boolean(c.name || c.first_air_date),
           kpRating: c.kp_rating || '',
+          kpVotes: c.kp_votes || 0,
           posterUrl: c.poster || ''
         });
       }
     }
-    if (missing.length) {
-      startBackgroundEnrichment(missing);
-    }
+    if (missing.length) startBackgroundEnrichment(missing);
   }
 
   // =========================================================================
-  // Логика всех 5 фильтров Кинопоиска и сортировки
+  // Фильтрация (6 фильтров) и сортировка (5 режимов)
   // =========================================================================
 
   function isCardUnreleased(card) {
     var dateStr = card.release_date || card.first_air_date || '';
     if (!dateStr) return false;
     var ts = Date.parse(dateStr);
-    if (isNaN(ts)) return false;
-    return ts > Date.now();
+    return !isNaN(ts) && ts > Date.now();
   }
 
   function handleUnreleasedBookmarks(cards) {
     var mode = Lampa.Storage.get(KEY_UNRELEASED, 'show');
-    if (mode !== 'later' && mode !== 'both') return;
-    if (!Lampa.Favorite || !Lampa.Favorite.add) return;
+    if ((mode !== 'later' && mode !== 'both') || !Lampa.Favorite || !Lampa.Favorite.add) return;
 
-    cards.forEach(function (card) {
-      if (!card.kp_fallback && isCardUnreleased(card)) {
-        try {
-          Lampa.Favorite.add('wath', card, 100);
-        } catch (e) {}
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (card && !card.kp_fallback && isCardUnreleased(card)) {
+        try { Lampa.Favorite.add('wath', card, 100); } catch (e) {}
       }
-    });
+    }
   }
 
   function isCardSerial(card) {
@@ -1137,37 +972,86 @@
     var kp = parseFloat(card.kp_rating);
     if (!isNaN(kp) && kp > 0) return kp;
     var tmdb = parseFloat(card.vote_average);
-    if (!isNaN(tmdb) && tmdb > 0) return tmdb;
-    return 0;
+    return !isNaN(tmdb) && tmdb > 0 ? tmdb : 0;
   }
 
-  function isCardRussianOrUssr(card) {
+  function getCardVotes(card) {
+    var kpV = Number(card.kp_votes);
+    if (!isNaN(kpV) && kpV > 0) return kpV;
+    var tmdbV = Number(card.vote_count);
+    return !isNaN(tmdbV) && tmdbV > 0 ? tmdbV : 0;
+  }
+
+  function getCardYear(card) {
+    if (card.kp_year && Number(card.kp_year) > 1800) return Number(card.kp_year);
+    var y = parseInt(String(card.release_date || card.first_air_date || '').slice(0, 4), 10);
+    return !isNaN(y) && y > 1800 ? y : 0;
+  }
+
+  function getCardReleaseTimestamp(card) {
+    var dateStr = String(card.release_date || card.first_air_date || '');
+    if (dateStr) {
+      var ts = Date.parse(dateStr);
+      if (!isNaN(ts)) return ts;
+    }
+    var y = getCardYear(card);
+    return y ? Date.UTC(y, 0, 1) : 0;
+  }
+
+  function getCardSortTitle(card) {
+    return String(card.title || card.name || card.original_title || card.original_name || '').trim().toLowerCase();
+  }
+
+  function getCardCountriesLower(card) {
+    var out = [];
     if (card.kp_country) {
-      var lc = String(card.kp_country).toLowerCase();
-      if (lc.indexOf('россия') !== -1 || lc.indexOf('ссср') !== -1) return true;
-      return false;
+      var parts = String(card.kp_country).split(',');
+      for (var i = 0; i < parts.length; i++) {
+        var c = parts[i].trim().toLowerCase();
+        if (c) out.push(c);
+      }
+      if (out.length) return out;
     }
 
     if (Array.isArray(card.origin_country)) {
-      for (var i = 0; i < card.origin_country.length; i++) {
-        var code = String(card.origin_country[i]).toUpperCase();
-        if (code === 'RU' || code === 'SU') return true;
+      for (var j = 0; j < card.origin_country.length; j++) {
+        var mapped = ISO_TO_KP_COUNTRY[String(card.origin_country[j]).toUpperCase()];
+        if (mapped && out.indexOf(mapped) === -1) out.push(mapped);
       }
     }
 
     if (Array.isArray(card.production_countries)) {
-      for (var j = 0; j < card.production_countries.length; j++) {
-        var pc = card.production_countries[j];
-        var iso = pc && pc.iso_3166_1 ? String(pc.iso_3166_1).toUpperCase() : '';
-        var nm = pc && pc.name ? String(pc.name).toLowerCase() : '';
-        if (iso === 'RU' || iso === 'SU' || nm.indexOf('russia') !== -1 || nm.indexOf('россия') !== -1 || nm.indexOf('soviet') !== -1 || nm.indexOf('ссср') !== -1) {
-          return true;
+      for (var k = 0; k < card.production_countries.length; k++) {
+        var pc = card.production_countries[k];
+        var iso = pc && pc.iso_3166_1 ? ISO_TO_KP_COUNTRY[String(pc.iso_3166_1).toUpperCase()] : '';
+        if (iso && out.indexOf(iso) === -1) out.push(iso);
+        else if (pc && pc.name) {
+          var nm = String(pc.name).trim().toLowerCase();
+          if (nm && out.indexOf(nm) === -1) out.push(nm);
         }
       }
-      if (card.production_countries.length > 0) return false;
     }
 
-    if (card.original_language === 'ru') return true;
+    if (!out.length && card.original_language === 'ru') out.push('россия');
+    return out;
+  }
+
+  function isCardRussianOrUssr(card) {
+    var countries = getCardCountriesLower(card);
+    for (var i = 0; i < countries.length; i++) {
+      if (countries[i] === 'россия' || countries[i] === 'ссср' || countries[i].indexOf('россия') !== -1 || countries[i].indexOf('russia') !== -1 || countries[i].indexOf('soviet') !== -1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function matchCardCountry(card, targetCountryLc) {
+    if (!targetCountryLc) return true;
+    var countries = getCardCountriesLower(card);
+    for (var i = 0; i < countries.length; i++) {
+      if (countries[i] === targetCountryLc) return true;
+    }
     return false;
   }
 
@@ -1178,18 +1062,13 @@
     return null;
   }
 
-  function matchCardGenre(card, genreVal) {
-    if (!genreVal || genreVal === 'all') return true;
-    var rule = getGenreRule(genreVal);
+  function matchCardGenre(card, genreVal, rule) {
     if (!rule) return true;
 
-    // 1. Проверка по точным жанрам Кинопоиска / Alloha и русским именам жанров TMDB
     var textPool = String(card.kp_genres || '').toLowerCase();
     if (Array.isArray(card.genres)) {
       for (var i = 0; i < card.genres.length; i++) {
-        if (card.genres[i] && card.genres[i].name) {
-          textPool += ' ' + String(card.genres[i].name).toLowerCase();
-        }
+        if (card.genres[i] && card.genres[i].name) textPool += ' ' + String(card.genres[i].name).toLowerCase();
       }
     }
 
@@ -1199,11 +1078,8 @@
       }
     }
 
-    // Специальный фолбэк для «Аниме», если жанры КП ещё не подгрузились: японская анимация в TMDB
     if (genreVal === 'anime') {
-      var hasAnim = false;
-      var ids = Array.isArray(card.genre_ids) ? card.genre_ids : [];
-      if (ids.indexOf(16) !== -1) hasAnim = true;
+      var hasAnim = Array.isArray(card.genre_ids) && card.genre_ids.indexOf(16) !== -1;
       if (!hasAnim && Array.isArray(card.genres)) {
         for (var a = 0; a < card.genres.length; a++) {
           if (card.genres[a] && Number(card.genres[a].id) === 16) hasAnim = true;
@@ -1211,17 +1087,12 @@
       }
       if (hasAnim) {
         if (card.original_language === 'ja') return true;
-        if (card.kp_country && String(card.kp_country).toLowerCase().indexOf('япония') !== -1) return true;
-        if (Array.isArray(card.origin_country) && card.origin_country.indexOf('JP') !== -1) return true;
+        if (matchCardCountry(card, 'япония')) return true;
       }
     }
 
-    // 2. Фолбэк по числовым ID жанров TMDB (пока карточки в фоне обогащаются из Alloha)
     if (!card.kp_genres && rule.tmdbIds.length) {
-      var tmdbIds = [];
-      if (Array.isArray(card.genre_ids)) {
-        tmdbIds = tmdbIds.concat(card.genre_ids);
-      }
+      var tmdbIds = Array.isArray(card.genre_ids) ? card.genre_ids.slice() : [];
       if (Array.isArray(card.genres)) {
         for (var g = 0; g < card.genres.length; g++) {
           if (card.genres[g] && card.genres[g].id) tmdbIds.push(Number(card.genres[g].id));
@@ -1235,41 +1106,21 @@
     return false;
   }
 
-  function getCardYear(card) {
-    if (card.kp_year && Number(card.kp_year) > 1800) return Number(card.kp_year);
-    var dateStr = String(card.release_date || card.first_air_date || '');
-    var y = parseInt(dateStr.slice(0, 4), 10);
-    return !isNaN(y) && y > 1800 ? y : 0;
-  }
-
-  function matchCardYear(card, yearVal) {
-    if (!yearVal || yearVal === 'all') return true;
-    var y = getCardYear(card);
-    if (!y) return false;
-
-    if (yearVal.indexOf('-') !== -1) {
-      var parts = yearVal.split('-');
-      var fromY = parseInt(parts[0], 10);
-      var toY = parseInt(parts[1], 10);
-      return y >= fromY && y <= toY;
-    }
-
-    return y === parseInt(yearVal, 10);
-  }
-
   function hasAnyActiveTopFilter() {
     var fType = Lampa.Storage.get(KEY_FLT_TYPE, 'all');
-    var fHigh = getBoolStorage(KEY_FLT_HIGH_RATED, false);
-    var fForeign = getBoolStorage(KEY_FLT_FOREIGN, false);
+    var fCountry = Lampa.Storage.get(KEY_FLT_COUNTRY, 'all');
     var fGenre = Lampa.Storage.get(KEY_FLT_GENRE, 'all');
     var fYear = Lampa.Storage.get(KEY_FLT_YEAR, 'all');
+    var sortMode = getNormalizedSortMode();
 
     return (
       (fType && fType !== 'all') ||
-      fHigh ||
-      fForeign ||
+      getBoolStorage(KEY_FLT_HIGH_RATED, false) ||
+      getBoolStorage(KEY_FLT_FOREIGN, false) ||
+      (fCountry && fCountry !== 'all') ||
       (fGenre && fGenre !== 'all') ||
-      (fYear && fYear !== 'all')
+      (fYear && fYear !== 'all') ||
+      sortMode !== 'kp_order'
     );
   }
 
@@ -1277,44 +1128,55 @@
     Lampa.Storage.set(KEY_FLT_TYPE, 'all', true);
     Lampa.Storage.set(KEY_FLT_HIGH_RATED, false, true);
     Lampa.Storage.set(KEY_FLT_FOREIGN, false, true);
+    Lampa.Storage.set(KEY_FLT_COUNTRY, 'all', true);
     Lampa.Storage.set(KEY_FLT_GENRE, 'all', true);
     Lampa.Storage.set(KEY_FLT_YEAR, 'all', true);
+    Lampa.Storage.set(KEY_SORT_MODE, 'kp_order', true);
   }
 
   function getFilteredAndSortedCards() {
     var modeUnreleased = Lampa.Storage.get(KEY_UNRELEASED, 'show');
+    var hideUnreleased = modeUnreleased === 'hide' || modeUnreleased === 'later';
     var mediaFilter = Lampa.Storage.get(KEY_FLT_TYPE, 'all');
     var highRatedOnly = getBoolStorage(KEY_FLT_HIGH_RATED, false);
     var foreignOnly = getBoolStorage(KEY_FLT_FOREIGN, false);
-    var genreFilter = Lampa.Storage.get(KEY_FLT_GENRE, 'all');
-    var yearFilter = Lampa.Storage.get(KEY_FLT_YEAR, 'all');
-    var sortMode = Lampa.Storage.get(KEY_SORT_MODE, 'kp_order');
+    var countryFilter = String(Lampa.Storage.get(KEY_FLT_COUNTRY, 'all') || 'all');
+    var targetCountryLc = countryFilter !== 'all' ? countryFilter.trim().toLowerCase() : '';
+    var genreFilter = String(Lampa.Storage.get(KEY_FLT_GENRE, 'all') || 'all');
+    var genreRule = genreFilter !== 'all' ? getGenreRule(genreFilter) : null;
+    var yearFilter = String(Lampa.Storage.get(KEY_FLT_YEAR, 'all') || 'all');
+    var yearFrom = 0;
+    var yearTo = 0;
+    if (yearFilter && yearFilter !== 'all') {
+      if (yearFilter.indexOf('-') !== -1) {
+        var yp = yearFilter.split('-');
+        yearFrom = parseInt(yp[0], 10) || 0;
+        yearTo = parseInt(yp[1], 10) || 0;
+      } else {
+        yearFrom = parseInt(yearFilter, 10) || 0;
+        yearTo = yearFrom;
+      }
+    }
+
+    var sortMode = getNormalizedSortMode();
 
     var list = memoryList.filter(function (card) {
       if (!card) return false;
+      if (hideUnreleased && isCardUnreleased(card)) return false;
 
-      if ((modeUnreleased === 'hide' || modeUnreleased === 'later') && isCardUnreleased(card)) {
-        return false;
+      if (mediaFilter === 'movie' || mediaFilter === 'tv') {
+        var isTv = isCardSerial(card);
+        if ((mediaFilter === 'movie' && isTv) || (mediaFilter === 'tv' && !isTv)) return false;
       }
 
-      var isTv = isCardSerial(card);
-      if (mediaFilter === 'movie' && isTv) return false;
-      if (mediaFilter === 'tv' && !isTv) return false;
+      if (highRatedOnly && getCardRating(card) < 7.0) return false;
+      if (foreignOnly && isCardRussianOrUssr(card)) return false;
+      if (targetCountryLc && !matchCardCountry(card, targetCountryLc)) return false;
+      if (genreRule && !matchCardGenre(card, genreFilter, genreRule)) return false;
 
-      if (highRatedOnly && getCardRating(card) < 7.0) {
-        return false;
-      }
-
-      if (foreignOnly && isCardRussianOrUssr(card)) {
-        return false;
-      }
-
-      if (genreFilter && genreFilter !== 'all' && !matchCardGenre(card, genreFilter)) {
-        return false;
-      }
-
-      if (yearFilter && yearFilter !== 'all' && !matchCardYear(card, yearFilter)) {
-        return false;
+      if (yearFrom > 0) {
+        var y = getCardYear(card);
+        if (!y || y < yearFrom || y > yearTo) return false;
       }
 
       return true;
@@ -1322,11 +1184,26 @@
 
     if (sortMode === 'rating_desc') {
       list = list.slice().sort(function (a, b) {
-        return getCardRating(b) - getCardRating(a);
+        var diff = getCardRating(b) - getCardRating(a);
+        return diff !== 0 ? diff : (getCardVotes(b) - getCardVotes(a));
       });
-    } else if (sortMode === 'year_desc') {
+    } else if (sortMode === 'release_desc') {
       list = list.slice().sort(function (a, b) {
-        return getCardYear(b) - getCardYear(a);
+        return getCardReleaseTimestamp(b) - getCardReleaseTimestamp(a);
+      });
+    } else if (sortMode === 'title_asc') {
+      list = list.slice().sort(function (a, b) {
+        var ta = getCardSortTitle(a);
+        var tb = getCardSortTitle(b);
+        if (!ta && !tb) return 0;
+        if (!ta) return 1;
+        if (!tb) return -1;
+        return ta.localeCompare(tb, 'ru');
+      });
+    } else if (sortMode === 'votes_desc') {
+      list = list.slice().sort(function (a, b) {
+        var diff = getCardVotes(b) - getCardVotes(a);
+        return diff !== 0 ? diff : (getCardRating(b) - getCardRating(a));
       });
     }
 
@@ -1346,24 +1223,20 @@
       syncInFlight = false;
       var cbs = syncCallbacks.slice();
       syncCallbacks = [];
-      for (var i = 0; i < cbs.length; i++) {
-        cbs[i](ok, errText);
-      }
+      for (var i = 0; i < cbs.length; i++) cbs[i](ok, errText);
     }
 
     loadPersistentCache(function () {
       fetchWatchlistFromSource(
         function (payload) {
           var rawItems = payload.items || [];
-          var nextList = rawItems.map(function (raw) {
+          memoryList = rawItems.map(function (raw) {
             var cached = tmdbMap[String(raw.kp_id)];
-            if (cached && cached.id && !cached.kp_fallback) {
-              return mergeTmdbWithKpMeta(cached, raw, null);
-            }
-            return buildFallbackCard(raw);
+            return cached && cached.id && !cached.kp_fallback
+              ? mergeTmdbWithKpMeta(cached, raw, null)
+              : buildFallbackCard(raw);
           });
 
-          memoryList = nextList;
           Lampa.Storage.set(KEY_LAST_SYNC, Date.now(), true);
           saveListCache();
           handleUnreleasedBookmarks(memoryList);
@@ -1376,9 +1249,7 @@
           startBackgroundEnrichment(rawItems);
         },
         function (errMsg) {
-          if (showNotification) {
-            Lampa.Noty.show('Кинопоиск: ' + errMsg);
-          }
+          if (showNotification) Lampa.Noty.show('Кинопоиск: ' + errMsg);
           finishAll(false, errMsg);
         }
       );
@@ -1386,7 +1257,7 @@
   }
 
   // =========================================================================
-  // Нативный экран Lampa 3.x + Верхняя панель из 5 фильтров
+  // Нативный экран Lampa 3.x + Верхняя панель фильтров и сортировки
   // =========================================================================
 
   function getPageSlice(pageNum) {
@@ -1406,7 +1277,6 @@
 
   function openCardOrResolveOnFly(cardData) {
     if (!cardData) return;
-
     if (!cardData.kp_fallback) {
       Lampa.Router.call('full', cardData);
       return;
@@ -1419,6 +1289,7 @@
       year: String(cardData.kp_year || cardData.release_date || cardData.first_air_date || '').slice(0, 4),
       isSerial: isCardSerial(cardData),
       kpRating: cardData.kp_rating || '',
+      kpVotes: cardData.kp_votes || 0,
       posterUrl: cardData.poster || ''
     };
 
@@ -1429,13 +1300,7 @@
         saveTmdbMapCache();
         Lampa.Router.call('full', resolved);
       } else {
-        Lampa.Activity.push({
-          url: '',
-          title: 'Поиск: ' + raw.russianTitle,
-          component: 'search',
-          search: raw.russianTitle,
-          page: 1
-        });
+        Lampa.Activity.push({ url: '', title: 'Поиск: ' + raw.russianTitle, component: 'search', search: raw.russianTitle, page: 1 });
       }
     });
   }
@@ -1449,66 +1314,42 @@
 
   function buildTopFilterBar(onFilterChanged) {
     var checkSvg = '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var sortSvg = '<svg class="kp-wl-sort-ico" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     var bar = $(
       '<div class="kp-wl-toolbar">' +
-        '<div class="kp-wl-chip selector" data-flt="type">' +
-          '<span class="kp-wl-chip__label">Тип:</span>' +
-          '<span class="kp-wl-chip__val"></span>' +
-          '<span class="kp-wl-chip__arrow">▾</span>' +
-        '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="high_rated">' +
-          '<span class="kp-wl-check">' + checkSvg + '</span>' +
-          '<span class="kp-wl-chip__val">Высокий рейтинг</span>' +
-        '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="foreign">' +
-          '<span class="kp-wl-check">' + checkSvg + '</span>' +
-          '<span class="kp-wl-chip__val">Только зарубежные</span>' +
-        '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="genre">' +
-          '<span class="kp-wl-chip__label">Жанр:</span>' +
-          '<span class="kp-wl-chip__val"></span>' +
-          '<span class="kp-wl-chip__arrow">▾</span>' +
-        '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="year">' +
-          '<span class="kp-wl-chip__label">Годы:</span>' +
-          '<span class="kp-wl-chip__val"></span>' +
-          '<span class="kp-wl-chip__arrow">▾</span>' +
-        '</div>' +
-        '<div class="kp-wl-chip kp-wl-chip--reset selector hide" data-flt="reset">' +
-          '<span class="kp-wl-chip__val">Сбросить</span>' +
-        '</div>' +
+        '<div class="kp-wl-chip selector" data-flt="type"><span class="kp-wl-chip__label">Тип:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="high_rated"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Высокий рейтинг</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="foreign"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Только зарубежные</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="country"><span class="kp-wl-chip__label">Страна:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="genre"><span class="kp-wl-chip__label">Жанр:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="year"><span class="kp-wl-chip__label">Годы:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip kp-wl-chip--sort selector" data-flt="sort">' + sortSvg + '<span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip kp-wl-chip--reset selector hide" data-flt="reset"><span class="kp-wl-chip__val">Сбросить</span></div>' +
         '<div class="kp-wl-counter"></div>' +
       '</div>'
     );
 
+    var selectDescriptors = [
+      { id: 'type', dialogTitle: 'Тип контента', key: KEY_FLT_TYPE, def: 'all', fallback: 'Все', options: TYPE_OPTIONS },
+      { id: 'country', dialogTitle: 'Страна', key: KEY_FLT_COUNTRY, def: 'all', fallback: 'Все страны', options: KP_COUNTRY_OPTIONS },
+      { id: 'genre', dialogTitle: 'Жанр', key: KEY_FLT_GENRE, def: 'all', fallback: 'Все жанры', options: KP_GENRE_OPTIONS },
+      { id: 'year', dialogTitle: 'Годы выхода', key: KEY_FLT_YEAR, def: 'all', fallback: 'Все годы', options: KP_YEAR_OPTIONS },
+      { id: 'sort', dialogTitle: 'Сортировка списка', key: KEY_SORT_MODE, def: 'kp_order', fallback: 'По порядку', options: SORT_OPTIONS, isSort: true }
+    ];
+
     function syncVisualState(filteredCount, totalCount) {
-      var fType = Lampa.Storage.get(KEY_FLT_TYPE, 'all');
-      var fHigh = getBoolStorage(KEY_FLT_HIGH_RATED, false);
-      var fForeign = getBoolStorage(KEY_FLT_FOREIGN, false);
-      var fGenre = Lampa.Storage.get(KEY_FLT_GENRE, 'all');
-      var fYear = Lampa.Storage.get(KEY_FLT_YEAR, 'all');
+      for (var i = 0; i < selectDescriptors.length; i++) {
+        var d = selectDescriptors[i];
+        var val = d.isSort ? getNormalizedSortMode() : String(Lampa.Storage.get(d.key, d.def) || d.def);
+        var chip = bar.find('[data-flt="' + d.id + '"]');
+        chip.find('.kp-wl-chip__val').text(findOptionTitle(d.options, val, d.fallback));
+        chip.toggleClass('kp-wl-chip--active', val !== d.def);
+      }
 
-      var typeChip = bar.find('[data-flt="type"]');
-      typeChip.find('.kp-wl-chip__val').text(findOptionTitle(TYPE_OPTIONS, fType, 'Все'));
-      typeChip.toggleClass('kp-wl-chip--active', Boolean(fType && fType !== 'all'));
-
-      var highChip = bar.find('[data-flt="high_rated"]');
-      highChip.toggleClass('kp-wl-chip--active', fHigh);
-
-      var foreignChip = bar.find('[data-flt="foreign"]');
-      foreignChip.toggleClass('kp-wl-chip--active', fForeign);
-
-      var genreChip = bar.find('[data-flt="genre"]');
-      genreChip.find('.kp-wl-chip__val').text(findOptionTitle(KP_GENRE_OPTIONS, fGenre, 'Все жанры'));
-      genreChip.toggleClass('kp-wl-chip--active', Boolean(fGenre && fGenre !== 'all'));
-
-      var yearChip = bar.find('[data-flt="year"]');
-      yearChip.find('.kp-wl-chip__val').text(findOptionTitle(KP_YEAR_OPTIONS, fYear, 'Все годы'));
-      yearChip.toggleClass('kp-wl-chip--active', Boolean(fYear && fYear !== 'all'));
-
-      var resetChip = bar.find('[data-flt="reset"]');
-      resetChip.toggleClass('hide', !hasAnyActiveTopFilter());
+      bar.find('[data-flt="high_rated"]').toggleClass('kp-wl-chip--active', getBoolStorage(KEY_FLT_HIGH_RATED, false));
+      bar.find('[data-flt="foreign"]').toggleClass('kp-wl-chip--active', getBoolStorage(KEY_FLT_FOREIGN, false));
+      bar.find('[data-flt="reset"]').toggleClass('hide', !hasAnyActiveTopFilter());
 
       var counterText = '';
       if (typeof filteredCount === 'number' && typeof totalCount === 'number' && totalCount > 0) {
@@ -1519,22 +1360,18 @@
       bar.find('.kp-wl-counter').text(counterText);
     }
 
-    function openSelectDialog(title, options, storageKey, defaultVal, triggerEl, beforeOpen) {
-      if (beforeOpen) beforeOpen(triggerEl);
-      var current = String(Lampa.Storage.get(storageKey, defaultVal) || defaultVal);
-      var items = options.map(function (opt) {
-        return {
-          title: opt.title,
-          value: opt.value,
-          selected: opt.value === current
-        };
+    function openSelectDialog(desc, triggerEl) {
+      if (onFilterChanged.markFilterFocus) onFilterChanged.markFilterFocus(triggerEl);
+      var current = desc.isSort ? getNormalizedSortMode() : String(Lampa.Storage.get(desc.key, desc.def) || desc.def);
+      var items = desc.options.map(function (opt) {
+        return { title: opt.title, value: opt.value, selected: opt.value === current };
       });
 
       Lampa.Select.show({
-        title: title,
+        title: desc.dialogTitle,
         items: items,
         onSelect: function (chosen) {
-          Lampa.Storage.set(storageKey, chosen.value, true);
+          Lampa.Storage.set(desc.key, chosen.value, true);
           onFilterChanged(triggerEl);
           Lampa.Controller.toggle('content');
         },
@@ -1544,40 +1381,28 @@
       });
     }
 
-    bar.find('[data-flt="type"]').on('hover:enter', function () {
-      openSelectDialog('Тип контента', TYPE_OPTIONS, KEY_FLT_TYPE, 'all', this, onFilterChanged.markFilterFocus);
+    selectDescriptors.forEach(function (desc) {
+      bar.find('[data-flt="' + desc.id + '"]').on('hover:enter', function () {
+        openSelectDialog(desc, this);
+      });
     });
 
     bar.find('[data-flt="high_rated"]').on('hover:enter', function () {
-      var next = !getBoolStorage(KEY_FLT_HIGH_RATED, false);
-      Lampa.Storage.set(KEY_FLT_HIGH_RATED, next, true);
+      Lampa.Storage.set(KEY_FLT_HIGH_RATED, !getBoolStorage(KEY_FLT_HIGH_RATED, false), true);
       onFilterChanged(this);
     });
 
     bar.find('[data-flt="foreign"]').on('hover:enter', function () {
-      var next = !getBoolStorage(KEY_FLT_FOREIGN, false);
-      Lampa.Storage.set(KEY_FLT_FOREIGN, next, true);
+      Lampa.Storage.set(KEY_FLT_FOREIGN, !getBoolStorage(KEY_FLT_FOREIGN, false), true);
       onFilterChanged(this);
     });
 
-    bar.find('[data-flt="genre"]').on('hover:enter', function () {
-      openSelectDialog('Жанр', KP_GENRE_OPTIONS, KEY_FLT_GENRE, 'all', this, onFilterChanged.markFilterFocus);
-    });
-
-    bar.find('[data-flt="year"]').on('hover:enter', function () {
-      openSelectDialog('Годы выхода', KP_YEAR_OPTIONS, KEY_FLT_YEAR, 'all', this, onFilterChanged.markFilterFocus);
-    });
-
     bar.find('[data-flt="reset"]').on('hover:enter', function () {
-      var typeEl = bar.find('[data-flt="type"]')[0];
       resetAllTopFilters();
-      onFilterChanged(typeEl);
+      onFilterChanged(bar.find('[data-flt="type"]')[0]);
     });
 
-    return {
-      el: bar,
-      updateState: syncVisualState
-    };
+    return { el: bar, updateState: syncVisualState };
   }
 
   function createModernWatchlistComponent(object) {
@@ -1595,9 +1420,7 @@
         if (!filterBarObj || filterBarObj.el.hasClass('hide')) return;
         inFilterBar = true;
         comp.scroll.reset();
-        if (preferredChip && !$(preferredChip).hasClass('hide')) {
-          lastFocusedChip = preferredChip;
-        }
+        if (preferredChip && !$(preferredChip).hasClass('hide')) lastFocusedChip = preferredChip;
         if (!lastFocusedChip || $(lastFocusedChip).hasClass('hide')) {
           lastFocusedChip = filterBarObj.el.find('.selector').not('.hide')[0] || false;
         }
@@ -1615,12 +1438,19 @@
         Lampa.Controller.collectionFocus(comp.last, comp.body);
       }
 
+      function renderEmptyFilteredMessage(targetJq) {
+        targetJq.append(
+          '<div class="kp-wl-inline-empty">' +
+            '<div class="kp-wl-inline-empty__title">По выбранным фильтрам ничего не найдено</div>' +
+            '<div class="kp-wl-inline-empty__sub">Измените параметры фильтрации сверху или нажмите «Сбросить»</div>' +
+          '</div>'
+        );
+      }
+
       function rebuildGridInPlace(keepChipEl) {
         if (!comp || comp.destroyed) return;
 
-        if (Array.isArray(comp.items) && comp.items.length) {
-          Lampa.Arrays.destroy(comp.items);
-        }
+        if (Array.isArray(comp.items) && comp.items.length) Lampa.Arrays.destroy(comp.items);
         comp.items = [];
         comp.pages = {};
         comp.loaded = [];
@@ -1636,9 +1466,7 @@
         bodyJq.empty();
 
         var firstPage = getPageSlice(1);
-        if (filterBarObj) {
-          filterBarObj.updateState(firstPage.total_results, memoryList.length);
-        }
+        if (filterBarObj) filterBarObj.updateState(firstPage.total_results, memoryList.length);
 
         if (firstPage.results.length > 0) {
           comp.total_pages = firstPage.total_pages || 1;
@@ -1647,29 +1475,17 @@
           Lampa.Layer.visible(comp.scroll.render(true));
         } else {
           comp.total_pages = 1;
-          bodyJq.append(
-            '<div class="kp-wl-inline-empty">' +
-              '<div class="kp-wl-inline-empty__title">По выбранным фильтрам ничего не найдено</div>' +
-              '<div class="kp-wl-inline-empty__sub">Измените параметры фильтрации сверху или нажмите «Сбросить»</div>' +
-            '</div>'
-          );
+          renderEmptyFilteredMessage(bodyJq);
         }
 
         if (keepChipEl) {
-          if ($(keepChipEl).hasClass('hide')) {
-            keepChipEl = filterBarObj.el.find('.selector').not('.hide')[0];
-          }
+          if ($(keepChipEl).hasClass('hide')) keepChipEl = filterBarObj.el.find('.selector').not('.hide')[0];
           lastFocusedChip = keepChipEl;
           inFilterBar = true;
-          if (Lampa.Controller.enabled().name === 'content') {
-            focusFilterBar(lastFocusedChip);
-          }
+          if (Lampa.Controller.enabled().name === 'content') focusFilterBar(lastFocusedChip);
         } else if (Lampa.Controller.enabled().name === 'content') {
-          if (comp.items.length > 0 && !inFilterBar) {
-            focusCards();
-          } else {
-            focusFilterBar(lastFocusedChip);
-          }
+          if (comp.items.length > 0 && !inFilterBar) focusCards();
+          else focusFilterBar(lastFocusedChip);
         }
       }
 
@@ -1707,9 +1523,7 @@
               isReady = true;
               filterBarObj.el.addClass('hide');
               _this.empty();
-              startDeviceAuthFlow(function () {
-                Lampa.Activity.replace();
-              });
+              startDeviceAuthFlow(function () { Lampa.Activity.replace(); });
               return;
             }
 
@@ -1727,13 +1541,7 @@
                   _this.build(firstPage);
                 }, 10);
               } else {
-                // Список в кэше есть, но текущий фильтр дал 0 карточек — оставляем панель фильтров доступной!
-                $(_this.body).append(
-                  '<div class="kp-wl-inline-empty">' +
-                    '<div class="kp-wl-inline-empty__title">По выбранным фильтрам ничего не найдено</div>' +
-                    '<div class="kp-wl-inline-empty__sub">Измените параметры фильтрации сверху или нажмите «Сбросить»</div>' +
-                  '</div>'
-                );
+                renderEmptyFilteredMessage($(_this.body));
                 setTimeout(function () {
                   if (_this.destroyed) return;
                   inFilterBar = true;
@@ -1745,11 +1553,12 @@
 
               var lastSync = Number(Lampa.Storage.get(KEY_LAST_SYNC, 0)) || 0;
               if (Date.now() - lastSync > 1000 * 60 * 5) {
-                var prevIds = memoryList.map(function (c) { return c.kinopoisk_id; }).join(',');
+                var prevLen = memoryList.length;
+                var prevFirstId = memoryList[0] ? memoryList[0].kinopoisk_id : '';
                 syncWatchlist(false, function (ok) {
                   if (!ok) return;
-                  var nextIds = memoryList.map(function (c) { return c.kinopoisk_id; }).join(',');
-                  if (prevIds !== nextIds && Lampa.Activity.active() && Lampa.Activity.active().component === COMPONENT_ID) {
+                  var nextFirstId = memoryList[0] ? memoryList[0].kinopoisk_id : '';
+                  if ((prevLen !== memoryList.length || prevFirstId !== nextFirstId) && Lampa.Activity.active() && Lampa.Activity.active().component === COMPONENT_ID) {
                     rebuildGridInPlace(inFilterBar ? lastFocusedChip : null);
                   } else if (filterBarObj) {
                     filterBarObj.updateState(getFilteredAndSortedCards().length, memoryList.length);
@@ -1767,6 +1576,11 @@
               if (data.results.length) {
                 inFilterBar = false;
                 _this.build(data);
+              } else if (memoryList.length > 0) {
+                renderEmptyFilteredMessage($(_this.body));
+                inFilterBar = true;
+                _this.activity.loader(false);
+                _this.activity.toggle();
               } else {
                 filterBarObj.el.addClass('hide');
                 _this.empty();
@@ -1797,36 +1611,24 @@
 
           controller.up = function () {
             if (inFilterBar) {
-              if (window.Navigator && Navigator.canmove('up')) {
-                Navigator.move('up');
-              } else {
-                Lampa.Controller.toggle('head');
-              }
+              if (window.Navigator && Navigator.canmove('up')) Navigator.move('up');
+              else Lampa.Controller.toggle('head');
               return;
             }
 
-            if (window.Navigator && Navigator.canmove('up')) {
-              Navigator.move('up');
-            } else if (filterBarObj && !filterBarObj.el.hasClass('hide')) {
-              focusFilterBar(lastFocusedChip);
-            } else {
-              Lampa.Controller.toggle('head');
-            }
+            if (window.Navigator && Navigator.canmove('up')) Navigator.move('up');
+            else if (filterBarObj && !filterBarObj.el.hasClass('hide')) focusFilterBar(lastFocusedChip);
+            else Lampa.Controller.toggle('head');
           };
 
           controller.down = function () {
             if (inFilterBar) {
-              if (window.Navigator && Navigator.canmove('down')) {
-                Navigator.move('down');
-              } else if (comp.items && comp.items.length > 0) {
-                focusCards();
-              }
+              if (window.Navigator && Navigator.canmove('down')) Navigator.move('down');
+              else if (comp.items && comp.items.length > 0) focusCards();
               return;
             }
 
-            if (window.Navigator && Navigator.canmove('down')) {
-              Navigator.move('down');
-            }
+            if (window.Navigator && Navigator.canmove('down')) Navigator.move('down');
           };
         },
         onNext: function (resolve, reject) {
@@ -1878,7 +1680,7 @@
   }
 
   // =========================================================================
-  // Полка на Главной странице и Настройки
+  // Полка на Главной странице, Меню и Настройки
   // =========================================================================
 
   function registerMainContentRow() {
@@ -1890,31 +1692,21 @@
       index: 1,
       screen: ['main'],
       call: function () {
-        var enabled = getBoolStorage(KEY_MAIN_ROW, false);
-        if (!enabled || !getAccessToken()) return;
+        if (!getBoolStorage(KEY_MAIN_ROW, false) || !getAccessToken()) return;
 
         return function (call) {
           loadPersistentCache(function () {
             var all = getFilteredAndSortedCards();
-            if (!all.length) {
-              call();
-              return;
-            }
-            var sliced = all.slice(0, 20);
+            if (!all.length) { call(); return; }
             call({
               title: 'Кинопоиск — Буду смотреть',
-              results: sliced,
+              results: all.slice(0, 20),
               total_pages: Math.ceil(all.length / 20),
               page: 1,
               params: {
                 emit: {
                   onlyMore: function () {
-                    Lampa.Activity.push({
-                      url: '',
-                      title: 'Кинопоиск — Буду смотреть',
-                      component: COMPONENT_ID,
-                      page: 1
-                    });
+                    Lampa.Activity.push({ url: '', title: 'Кинопоиск — Буду смотреть', component: COMPONENT_ID, page: 1 });
                   }
                 }
               }
@@ -1940,12 +1732,7 @@
       if (active && active.component === COMPONENT_ID) {
         Lampa.Controller.toggle('content');
       } else {
-        Lampa.Activity.push({
-          url: '',
-          title: 'Кинопоиск — Буду смотреть',
-          component: COMPONENT_ID,
-          page: 1
-        });
+        Lampa.Activity.push({ url: '', title: 'Кинопоиск — Буду смотреть', component: COMPONENT_ID, page: 1 });
       }
     });
 
@@ -1970,14 +1757,10 @@
     Lampa.SettingsApi.addParam({
       component: COMPONENT_ID,
       param: { name: 'kp_wl_auth_btn', type: 'button' },
-      field: {
-        name: 'Аккаунт Кинопоиска',
-        description: 'Авторизация по коду устройства на ya.ru/device'
-      },
+      field: { name: 'Аккаунт Кинопоиска', description: 'Авторизация по коду устройства на ya.ru/device' },
       onRender: function (item) {
         var email = Lampa.Storage.get(KEY_EMAIL, '');
-        var hasToken = Boolean(getAccessToken());
-        var label = hasToken
+        var label = getAccessToken()
           ? ('Подключён: ' + (email || 'аккаунт активен') + ' (нажмите для выхода)')
           : 'Войти в аккаунт (код на ya.ru/device)';
         item.find('.settings-param__name').text(label);
@@ -1987,10 +1770,7 @@
         if (getAccessToken()) {
           Lampa.Select.show({
             title: 'Выйти из аккаунта Кинопоиска?',
-            items: [
-              { title: 'Выйти и очистить токен на устройстве', confirm: true },
-              { title: 'Отмена' }
-            ],
+            items: [{ title: 'Выйти и очистить токен на устройстве', confirm: true }, { title: 'Отмена' }],
             onSelect: function (a) {
               if (a.confirm) {
                 Lampa.Storage.set(KEY_ACCESS_TOKEN, '', true);
@@ -2003,13 +1783,9 @@
                 Lampa.Noty.show('Вы вышли из аккаунта Кинопоиска');
               }
               Lampa.Controller.toggle(prev);
-              if (a.confirm && Lampa.Settings && Lampa.Settings.update) {
-                Lampa.Settings.update();
-              }
+              if (a.confirm && Lampa.Settings && Lampa.Settings.update) Lampa.Settings.update();
             },
-            onBack: function () {
-              Lampa.Controller.toggle(prev);
-            }
+            onBack: function () { Lampa.Controller.toggle(prev); }
           });
         } else {
           Lampa.Controller.toContent();
@@ -2076,7 +1852,11 @@
           '50': 'Последние 50',
           '100': 'Последние 100',
           '200': 'Последние 200',
-          '500': 'Последние 500'
+          '500': 'Последние 500',
+          '1000': 'Последние 1000',
+          '2000': 'Последние 2000',
+          '3000': 'Последние 3000',
+          '5000': 'Последние 5000'
         },
         'default': '0'
       },
@@ -2092,15 +1872,15 @@
         name: KEY_SORT_MODE,
         type: 'select',
         values: {
-          'kp_order': 'По дате добавления на Кинопоиске (сначала новые)',
-          'rating_desc': 'По рейтингу Кинопоиска / TMDB',
-          'year_desc': 'По году выхода (сначала новые)'
+          'kp_order': 'По порядку (сначала новые в списке)',
+          'rating_desc': 'По рейтингу',
+          'release_desc': 'По дате выхода',
+          'title_asc': 'По названию',
+          'votes_desc': 'По количеству оценок'
         },
         'default': 'kp_order'
       },
-      field: {
-        name: 'Сортировка списка'
-      }
+      field: { name: 'Сортировка списка' }
     });
 
     Lampa.SettingsApi.addParam({
@@ -2116,18 +1896,12 @@
         },
         'default': 'show'
       },
-      field: {
-        name: 'Ещё не вышедшие релизы'
-      }
+      field: { name: 'Ещё не вышедшие релизы' }
     });
 
     Lampa.SettingsApi.addParam({
       component: COMPONENT_ID,
-      param: {
-        name: KEY_MAIN_ROW,
-        type: 'trigger',
-        'default': false
-      },
+      param: { name: KEY_MAIN_ROW, type: 'trigger', 'default': false },
       field: {
         name: 'Показывать полку «Кинопоиск» на Главной',
         description: 'Выводить горизонтальную ленту «Буду смотреть» на главном экране Lampa'
@@ -2165,7 +1939,7 @@
       type: 'video',
       version: PLUGIN_VERSION,
       name: 'Кинопоиск (Watchlist)',
-      description: 'Полная синхронизация папки «Буду смотреть» Кинопоиска в современной сетке Lampa 3.x с фильтрами',
+      description: 'Полная синхронизация папки «Буду смотреть» Кинопоиска с фильтрами и сортировкой',
       component: COMPONENT_ID
     };
 
@@ -2177,18 +1951,15 @@
     registerSettings();
     registerMainContentRow();
 
-    if (window.appready) {
-      addMenuButton();
-    } else {
+    if (window.appready) addMenuButton();
+    else {
       Lampa.Listener.follow('app', function (e) {
         if (e.type === 'ready') addMenuButton();
       });
     }
 
     ensureFreshToken(function (token) {
-      if (token && !Lampa.Storage.get(KEY_EMAIL, '')) {
-        fetchUserEmail();
-      }
+      if (token && !Lampa.Storage.get(KEY_EMAIL, '')) fetchUserEmail();
     });
   }
 

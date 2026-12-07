@@ -2,12 +2,11 @@
   'use strict';
 
   var PLUGIN_ID = 'kinopoisk_releases';
-  var PLUGIN_VERSION = '1.1.0';
+  var PLUGIN_VERSION = '2.0.0';
   var STYLE_ID = 'kp-digital-releases-styles';
   var PAGE_SIZE = 20;
   var MIN_YEAR = 1997;
   var MAX_PERSISTENT_CACHE_ENTRIES = 4000;
-  var MAX_SOURCE_SCAN_PER_STEP = 4;
 
   var KP_DIGITAL_URL = 'https://www.kinopoisk.ru/comingsoon/digital/compan/';
   var KP_DIGITAL_AJAX_URL = 'https://www.kinopoisk.ru/handler_digital/get_page/';
@@ -17,26 +16,28 @@
   var KEY_PERIOD = 'kp_rel_period'; // 'future' или год '1997'..'2027'
   var KEY_MONTH = 'kp_rel_month';   // '' ('Все месяцы') или '1'..'12'
   var KEY_PROXY_URL = 'kp_rel_proxy_url';
+  var KEY_MENU_MIGRATED = 'kp_rel_menu_novinki_migrated_v1';
 
   // Кэш сопоставления kp_id -> TMDB карточка в IndexedDB (Lampa.Cache таблица 'other')
   var IDB_TMDB_CACHE_KEY = 'kp_rel_tmdb_map_v1';
-
-  // Полная совместимость с чекбоксами плагина release_quality (если он установлен)
-  var QUALITY_FILTERS = [
-    { id: '4k', title: '4K', storageKey: 'rq_filter_4k' },
-    { id: 'bdrip', title: 'BDRip', storageKey: 'rq_filter_bdrip' },
-    { id: 'webdl', title: 'WEBDL', storageKey: 'rq_filter_webdl' },
-    { id: 'ts', title: 'TS', storageKey: 'rq_filter_ts' }
-  ];
 
   var MONTH_NAMES_NOMINATIVE = [
     'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
     'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
   ];
 
-  var CHECK_SVG =
-    '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-      '<path d="M3.2 8.3L6.5 11.6L12.8 4.6" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
+  // Нативная иконка календаря в едином стиле со спрайтами левого меню Lampa (viewBox 0 0 39 39)
+  var CALENDAR_SVG =
+    '<svg viewBox="0 0 39 39" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="1.85742" y="5.68799" width="35.501" height="31.522" rx="4.5" stroke="currentColor" stroke-width="3"/>' +
+      '<rect x="7.35059" y="0.208984" width="3.0166" height="9.56055" rx="1.5083" fill="currentColor"/>' +
+      '<rect x="28.8486" y="0.208984" width="3.0166" height="9.56055" rx="1.5083" fill="currentColor"/>' +
+      '<rect x="7.35059" y="13.3555" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
+      '<rect x="7.35059" y="23.7998" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
+      '<rect x="16.7744" y="13.3555" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
+      '<rect x="16.7744" y="23.7998" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
+      '<rect x="26.1992" y="13.3555" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
+      '<rect x="26.1992" y="23.7998" width="5.6665" height="5.6665" rx="2" fill="currentColor"/>' +
     '</svg>';
 
   var tmdbMap = {};
@@ -68,21 +69,11 @@
       '.kp-rel-toolbar{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;padding:0.4em 1.5em 1.25em 1.5em;}',
       '.kp-rel-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-right:0.65em;margin-bottom:0.45em;padding:0.52em 1.02em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s ease,color .15s ease,-webkit-transform .15s ease;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.1);}',
       '.kp-rel-chip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
-      '.kp-rel-chip--check{color:rgba(255,255,255,0.74);font-weight:600;background:rgba(255,255,255,0.08);}',
-      '.kp-rel-chip--check.kp-rel-chip--active{color:#ffdb4d;background:rgba(255,219,77,0.18);}',
       '.kp-rel-chip.focus{background:#fff !important;color:#111 !important;border-color:#fff !important;-webkit-transform:scale(1.04);transform:scale(1.04);}',
       '.kp-rel-chip__label{opacity:0.72;margin-right:0.38em;}',
       '.kp-rel-chip.focus .kp-rel-chip__label,.kp-rel-chip--active .kp-rel-chip__label{opacity:0.9;}',
       '.kp-rel-chip__val{font-weight:600;}',
       '.kp-rel-chip__arrow{font-size:0.75em;opacity:0.65;margin-left:0.42em;}',
-      '.kp-rel-divider{width:1px;height:1.5em;background:rgba(255,255,255,0.16);margin:0 0.7em 0.45em 0.15em;}',
-      '.kp-rel-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.12em;height:1.12em;margin-right:0.5em;-webkit-border-radius:0.28em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.55);-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-flex-shrink:0;flex-shrink:0;}',
-      '.kp-rel-chip--active .kp-rel-check{background:#ffdb4d;border-color:#ffdb4d;}',
-      '.kp-rel-chip.focus .kp-rel-check{border-color:#111;}',
-      '.kp-rel-chip--active.focus .kp-rel-check{background:#111;border-color:#111;}',
-      '.kp-rel-check svg{width:0.76em;height:0.76em;opacity:0;}',
-      '.kp-rel-chip--active .kp-rel-check svg{opacity:1;color:#111;}',
-      '.kp-rel-chip--active.focus .kp-rel-check svg{color:#fff;}',
       '.kp-rel-status{width:100%;text-align:center;padding:4em 1.5em;opacity:0.78;}',
       '.kp-rel-status__title{font-size:1.45em;margin-bottom:0.4em;}',
       '.kp-rel-status__sub{font-size:1.05em;opacity:0.72;}'
@@ -309,83 +300,6 @@
         Lampa.Cache.rewriteData('other', IDB_TMDB_CACHE_KEY, tmdbMap).catch(function () {});
       }
     }, 2000);
-  }
-
-  // =========================================================================
-  // Совместимость с фильтрами качества release_quality.js (4K / BDRip / WEBDL / TS)
-  // =========================================================================
-
-  function isReleaseQualityPluginActive() {
-    return Boolean(window.release_quality_plugin);
-  }
-
-  function isQualityFlagEnabled(storageKey) {
-    var val = Lampa.Storage.get(storageKey, true);
-    if (val === false || val === 'false' || val === 0 || val === '0') return false;
-    if (val === true || val === 'true' || val === 1 || val === '1') return true;
-    return true;
-  }
-
-  function isPeriodStrictlyFuture(period) {
-    if (!period || period === 'future') return true;
-    var pNum = parseInt(period, 10);
-    return !isNaN(pNum) && pNum > new Date().getFullYear();
-  }
-
-  function getQualityFilterState(periodOverride) {
-    var activePeriod = typeof periodOverride === 'string' ? periodOverride : getSelectedPeriod();
-    if (!isReleaseQualityPluginActive() || isPeriodStrictlyFuture(activePeriod)) {
-      return { enabled: false, anyActive: true, allActive: true, '4k': true, bdrip: true, webdl: true, ts: true };
-    }
-    var st = {
-      enabled: true,
-      '4k': isQualityFlagEnabled('rq_filter_4k'),
-      bdrip: isQualityFlagEnabled('rq_filter_bdrip'),
-      webdl: isQualityFlagEnabled('rq_filter_webdl'),
-      ts: isQualityFlagEnabled('rq_filter_ts')
-    };
-    st.anyActive = Boolean(st['4k'] || st.bdrip || st.webdl || st.ts);
-    st.allActive = Boolean(st['4k'] && st.bdrip && st.webdl && st.ts);
-    return st;
-  }
-
-  function classifyCardQuality(card) {
-    var raw = String((card && (card.release_quality || card.quality)) || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[\s\-_.]/g, '');
-
-    if (!raw) return '';
-    if (raw === '4k' || raw === '2160p' || raw === '2160' || raw === 'uhd' || raw.indexOf('4k') !== -1 || raw.indexOf('2160') !== -1 || raw.indexOf('uhd') !== -1) {
-      return '4k';
-    }
-    if (raw.indexOf('bdrip') !== -1 || raw === 'bd' || raw.indexOf('bluray') !== -1 || raw.indexOf('bdremux') !== -1 || raw.indexOf('remux') !== -1 || raw.indexOf('brrip') !== -1) {
-      return 'bdrip';
-    }
-    if (raw === 'ts' || raw === 'tc' || raw === 'hdts' || raw === 'hdtc' || raw === 'scr' || raw === 'dvdscr' || raw.indexOf('telesync') !== -1 || raw.indexOf('telecine') !== -1 || raw.indexOf('cam') !== -1) {
-      return 'ts';
-    }
-    if (raw.indexOf('web') !== -1 || raw.indexOf('hdrip') !== -1 || raw.indexOf('dvd') !== -1 || raw.indexOf('hdtv') !== -1 || raw === 'tvrip' || raw === '1080p' || raw === '720p' || raw === 'fhd' || raw === 'hd') {
-      return 'webdl';
-    }
-    return '';
-  }
-
-  function passesQualityCheckboxes(card, qState) {
-    if (!qState.enabled || qState.allActive) return true;
-    if (!qState.anyActive) return false;
-
-    // Для ещё не вышедших будущих премьер качество рипа не существует — не скрываем их при активных чекбоксах
-    if (card && card.kp_digital_date && isFutureReleaseDate(card.kp_digital_date)) {
-      return true;
-    }
-
-    var bucket = classifyCardQuality(card);
-    if (bucket === '4k') return qState['4k'];
-    if (bucket === 'bdrip') return qState.bdrip;
-    if (bucket === 'webdl') return qState.webdl;
-    if (bucket === 'ts') return qState.ts;
-    return false;
   }
 
   // =========================================================================
@@ -1246,10 +1160,8 @@
     );
   }
 
-  function collectFilteredCardsFromFeed(feed, qState) {
+  function collectCardsFromFeed(feed) {
     var out = [];
-    if (!qState.anyActive) return out;
-
     var seen = {};
     for (var p = 1; p <= feed.highestLoaded; p++) {
       var list = feed.pages[p];
@@ -1260,9 +1172,7 @@
         var uid = String(card.kinopoisk_id || card.id || (p + ':' + i));
         if (seen[uid]) continue;
         seen[uid] = true;
-        if (passesQualityCheckboxes(card, qState)) {
-          out.push(card);
-        }
+        out.push(card);
       }
     }
     return out;
@@ -1284,14 +1194,12 @@
     return 0;
   }
 
-  function formatUiPagePayload(matched, uiPage, feed, qState, allLoaded) {
+  function formatUiPagePayload(matched, uiPage, feed, allLoaded) {
     var start = (uiPage - 1) * PAGE_SIZE;
     var slice = matched.slice(start, start + PAGE_SIZE);
     var totalPages;
 
-    if (!qState.anyActive) {
-      totalPages = 1;
-    } else if (allLoaded) {
+    if (allLoaded) {
       totalPages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
     } else {
       var hasMore = matched.length > start + PAGE_SIZE || nextUnloadedSourcePage(feed) > 0;
@@ -1309,16 +1217,12 @@
 
   function tryGetCachedUiPage(period, month, uiPage) {
     var feed = getFeedRecord(period, month);
-    var qState = getQualityFilterState();
-    if (!qState.anyActive) {
-      return { results: [], page: 1, total_pages: 1 };
-    }
     if (feed.highestLoaded < 1) return null;
 
-    var matched = collectFilteredCardsFromFeed(feed, qState);
+    var matched = collectCardsFromFeed(feed);
     var allLoaded = isFeedFullyLoaded(feed);
     if (matched.length >= uiPage * PAGE_SIZE || allLoaded) {
-      return formatUiPagePayload(matched, uiPage, feed, qState, allLoaded);
+      return formatUiPagePayload(matched, uiPage, feed, allLoaded);
     }
     return null;
   }
@@ -1326,15 +1230,7 @@
   function loadReleasesUiPage(period, month, uiPage, onComplete, onError) {
     loadTmdbPersistentCache(function () {
       var feed = getFeedRecord(period, month);
-      var qState = getQualityFilterState();
-
-      if (!qState.anyActive) {
-        onComplete({ results: [], page: 1, total_pages: 1 });
-        return;
-      }
-
       var needed = uiPage * PAGE_SIZE;
-      var fetchedInThisCall = 0;
       var stepping = false;
       var finished = false;
 
@@ -1343,13 +1239,13 @@
         stepping = true;
 
         while (!finished) {
-          var matched = collectFilteredCardsFromFeed(feed, qState);
+          var matched = collectCardsFromFeed(feed);
           var allLoaded = isFeedFullyLoaded(feed);
 
-          if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded || fetchedInThisCall >= MAX_SOURCE_SCAN_PER_STEP) {
+          if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded) {
             finished = true;
             stepping = false;
-            onComplete(formatUiPagePayload(matched, uiPage, feed, qState, allLoaded));
+            onComplete(formatUiPagePayload(matched, uiPage, feed, allLoaded));
             return;
           }
 
@@ -1357,11 +1253,10 @@
           if (!nextSrcPage) {
             finished = true;
             stepping = false;
-            onComplete(formatUiPagePayload(matched, uiPage, feed, qState, true));
+            onComplete(formatUiPagePayload(matched, uiPage, feed, true));
             return;
           }
 
-          fetchedInThisCall++;
           var syncResolved = false;
           var asyncTriggered = false;
 
@@ -1380,8 +1275,8 @@
               finished = true;
               stepping = false;
               if (feed.highestLoaded >= 1) {
-                var partial = collectFilteredCardsFromFeed(feed, qState);
-                onComplete(formatUiPagePayload(partial, uiPage, feed, qState, true));
+                var partial = collectCardsFromFeed(feed);
+                onComplete(formatUiPagePayload(partial, uiPage, feed, true));
               } else if (onError) {
                 onError(err);
               }
@@ -1472,10 +1367,10 @@
     );
   }
 
-  function attachFutureDateBadgeIfNeeded(cardHtml, cardData) {
+  function attachReleaseDateBadge(cardHtml, cardData) {
     if (!cardHtml || !cardData) return;
-    var relDate = cardData.kp_digital_date ? String(cardData.kp_digital_date) : '';
-    if (!relDate || !isFutureReleaseDate(relDate)) return;
+    var relDate = String(cardData.kp_digital_date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(relDate)) return;
 
     var jq = $(cardHtml);
     if (jq.find('.card__history').length) return;
@@ -1483,7 +1378,7 @@
     var formatted = formatPremiereDateLikeWatchHistory(relDate);
     if (!formatted) return;
 
-    // Точный нативный блок даты со страницы «История просмотров» (.card__history > .card__history-date)
+    // Нативный блок даты со страницы «История просмотров» (.card__history > .card__history-date) для всех релизов
     var line = Lampa.Template.elem('div', {
       'class': 'card__history',
       children: [
@@ -1520,19 +1415,8 @@
           '<span class="kp-rel-chip__label">Месяц:</span>' +
           '<span class="kp-rel-chip__val"></span>' +
           '<span class="kp-rel-chip__arrow">▾</span>' +
-        '</div>';
-
-    html += '<div class="kp-rel-divider hide"></div>';
-    for (var i = 0; i < QUALITY_FILTERS.length; i++) {
-      var qf = QUALITY_FILTERS[i];
-      html +=
-        '<div class="kp-rel-chip kp-rel-chip--check selector hide" data-rq="' + qf.id + '">' +
-          '<span class="kp-rel-check">' + CHECK_SVG + '</span>' +
-          '<span>' + qf.title + '</span>' +
-        '</div>';
-    }
-
-    html += '</div>';
+        '</div>' +
+      '</div>';
 
     var bar = $(html);
 
@@ -1547,18 +1431,6 @@
       var monthChip = bar.find('[data-kprel="month"]');
       monthChip.find('.kp-rel-chip__val').text(getMonthLabel(period, month));
       monthChip.toggleClass('kp-rel-chip--active', Boolean(month));
-
-      var showQualityChips = isReleaseQualityPluginActive() && !isPeriodStrictlyFuture(period);
-      bar.find('.kp-rel-divider, [data-rq]').toggleClass('hide', !showQualityChips);
-      if (showQualityChips) {
-        for (var j = 0; j < QUALITY_FILTERS.length; j++) {
-          var flt = QUALITY_FILTERS[j];
-          bar.find('[data-rq="' + flt.id + '"]').toggleClass(
-            'kp-rel-chip--active',
-            isQualityFlagEnabled(flt.storageKey)
-          );
-        }
-      }
     }
 
     // Фильтр 1: Годы + «Будущие релизы»
@@ -1643,15 +1515,6 @@
       });
     });
 
-    QUALITY_FILTERS.forEach(function (flt) {
-      bar.find('[data-rq="' + flt.id + '"]').on('hover:enter', function () {
-        var nextVal = !isQualityFlagEnabled(flt.storageKey);
-        Lampa.Storage.set(flt.storageKey, nextVal, true);
-        syncVisualState();
-        callbacks.onQualityChanged(this);
-      });
-    });
-
     syncVisualState();
 
     return {
@@ -1661,7 +1524,7 @@
   }
 
   // =========================================================================
-  // Компонент раздела «Цифровые релизы» (relise)
+  // Отдельный компонент раздела «Релизы» (kinopoisk_releases)
   // =========================================================================
 
   function createKinopoiskReleasesComponent(object) {
@@ -1718,20 +1581,11 @@
       }
 
       function renderEmptyStateForCurrentFilters(bodyJq) {
-        var qState = getQualityFilterState();
-        if (qState.enabled && !qState.anyActive) {
-          renderInlineStatus(
-            bodyJq,
-            'Все фильтры качества выключены',
-            'Включите хотя бы один чекбокс (4K / BDRip / WEBDL / TS) сверху'
-          );
-        } else {
-          renderInlineStatus(
-            bodyJq,
-            'Релизов за выбранный период не найдено',
-            'Попробуйте выбрать другой месяц или год в фильтрах сверху'
-          );
-        }
+        renderInlineStatus(
+          bodyJq,
+          'Релизов за выбранный период не найдено',
+          'Попробуйте выбрать другой месяц или год в фильтрах сверху'
+        );
       }
 
       function applyPayloadToGrid(data, keepChipEl) {
@@ -1822,9 +1676,6 @@
               if (chipEl) lastFocusedChip = chipEl;
             },
             onPeriodChanged: function (chipEl) {
-              reloadGridForCurrentFilters(chipEl);
-            },
-            onQualityChanged: function (chipEl) {
               reloadGridForCurrentFilters(chipEl);
             }
           });
@@ -1958,9 +1809,8 @@
           item.use({
             onCreate: function () {
               var cardEl = this.html;
-              // Для будущих релизов выводим дату премьеры точно как в «Истории просмотров» (.card__history),
-              // а для прошлых релизов дату релиза не отображаем
-              attachFutureDateBadgeIfNeeded(cardEl, data);
+              // Отображаем дату релиза для всех карточек на странице выдачи в стиле «Истории просмотров» (.card__history)
+              attachReleaseDateBadge(cardEl, data);
 
               if (cardEl) {
                 $(cardEl).on('hover:hover hover:touch hover:enter', function () {
@@ -1992,8 +1842,7 @@
     legacy.create = function () {
       var _this = this;
       var barObj = buildTopFilterBar({
-        onPeriodChanged: function () { Lampa.Activity.replace(); },
-        onQualityChanged: function () { Lampa.Activity.replace(); }
+        onPeriodChanged: function () { Lampa.Activity.replace(); }
       });
       this.render().find('.category-full').before(barObj.el);
 
@@ -2023,21 +1872,91 @@
     return legacy;
   }
 
-  function registerReliseComponentWithHarmony() {
-    var origAdd = Lampa.Component.add;
-    origAdd.call(Lampa.Component, 'relise', createKinopoiskReleasesComponent);
+  // =========================================================================
+  // Интеграция в левое меню: существующий «Релизы» -> «Новинки» + новый «Релизы» с календарём
+  // =========================================================================
 
-    // Если release_quality.js загружается позже асинхронно, сохраняем наш объединённый компонент
-    // (он автоматически подхватит window.release_quality_plugin и отобразит чекбоксы 4K / BDRip / WEBDL / TS в общей панели)
-    if (!origAdd.__kpReleasesGuarded) {
-      var wrappedAdd = function (name, compFn) {
-        if (name === 'relise' && compFn !== createKinopoiskReleasesComponent) {
-          return origAdd.call(Lampa.Component, 'relise', createKinopoiskReleasesComponent);
+  function renameNativeReleasesTranslations() {
+    if (window.Lampa && Lampa.Lang && typeof Lampa.Lang.add === 'function') {
+      Lampa.Lang.add({
+        menu_relises: {
+          ru: 'Новинки',
+          uk: 'Новинки',
+          be: 'Навінкі',
+          en: 'New releases'
+        },
+        title_relises: {
+          ru: 'Новинки',
+          uk: 'Новинки',
+          be: 'Навінкі',
+          en: 'New releases'
         }
-        return origAdd.apply(Lampa.Component, arguments);
-      };
-      wrappedAdd.__kpReleasesGuarded = true;
-      Lampa.Component.add = wrappedAdd;
+      });
+    }
+  }
+
+  function migrateMenuOrderForNovinki() {
+    if (!window.Lampa || !Lampa.Storage) return;
+    if (Lampa.Storage.get(KEY_MENU_MIGRATED, false)) return;
+
+    var sortList = Lampa.Storage.get('menu_sort', []);
+    if (Array.isArray(sortList) && sortList.length > 0) {
+      if (sortList.indexOf('Новинки') === -1) {
+        var idx = sortList.indexOf('Релизы');
+        if (idx !== -1) {
+          // Сохраняем «Новинки» на прежнем месте штатного пункта, а «Релизы» размещаем сразу следом
+          sortList.splice(idx, 0, 'Новинки');
+          Lampa.Storage.set('menu_sort', sortList);
+        }
+      }
+      Lampa.Storage.set(KEY_MENU_MIGRATED, true, true);
+    }
+  }
+
+  function setupMenuSections(menuRoot) {
+    if (typeof $ === 'undefined') return;
+
+    var menuList = menuRoot
+      ? $(menuRoot).find('.menu__list').eq(0)
+      : $('.menu .menu__list').eq(0);
+    if (!menuList.length) return;
+
+    migrateMenuOrderForNovinki();
+
+    // 1. Переименовываем штатный раздел «Релизы» (data-action="relise") в «Новинки»
+    var nativeReliseItem = menuList.find('.menu__item[data-action="relise"]');
+    if (nativeReliseItem.length) {
+      nativeReliseItem.find('.menu__text').text('Новинки');
+    }
+
+    // 2. Добавляем отдельный раздел «Релизы» с иконкой календаря
+    if (menuList.find('.menu__item[data-action="' + PLUGIN_ID + '"]').length) return;
+
+    var btn = $(
+      '<li class="menu__item selector" data-action="' + PLUGIN_ID + '">' +
+        '<div class="menu__ico">' + CALENDAR_SVG + '</div>' +
+        '<div class="menu__text">Релизы</div>' +
+      '</li>'
+    );
+
+    btn.on('hover:enter', function () {
+      var active = Lampa.Activity.active();
+      if (active && active.component === PLUGIN_ID) {
+        Lampa.Controller.toggle('content');
+      } else {
+        Lampa.Activity.push({
+          url: '',
+          title: 'Релизы',
+          component: PLUGIN_ID,
+          page: 1
+        });
+      }
+    });
+
+    if (nativeReliseItem.length) {
+      nativeReliseItem.after(btn);
+    } else {
+      menuList.append(btn);
     }
   }
 
@@ -2045,30 +1964,45 @@
     if (window.kinopoisk_releases_plugin) return;
     window.kinopoisk_releases_plugin = true;
 
+    renameNativeReleasesTranslations();
+
     if (Lampa.Manifest) {
       Lampa.Manifest.plugins = {
-        type: 'other',
+        type: 'video',
         version: PLUGIN_VERSION,
         name: 'Kinopoisk Digital Releases',
-        description: 'График цифровых релизов Кинопоиска с фильтрацией по годам, месяцам и будущим премьерам в разделе «Цифровые релизы»',
+        description: 'Отдельный раздел «Релизы» с графиком цифровых премьер Кинопоиска по годам и месяцам',
         component: PLUGIN_ID
       };
     }
 
     injectStyles();
     loadTmdbPersistentCache();
-    registerReliseComponentWithHarmony();
+    Lampa.Component.add(PLUGIN_ID, createKinopoiskReleasesComponent);
+
+    setupMenuSections();
+
+    if (Lampa.Listener) {
+      Lampa.Listener.follow('menu', function (e) {
+        if (e.type === 'start' || e.type === 'end') {
+          setupMenuSections(e && e.body);
+        }
+      });
+      Lampa.Listener.follow('app', function (e) {
+        if (e.type === 'ready') {
+          setupMenuSections();
+        }
+      });
+    }
   }
 
+  renameNativeReleasesTranslations();
+
   if (window.Lampa && Lampa.Component && Lampa.Storage) {
-    if (window.appready) {
-      initPlugin();
-    } else if (Lampa.Listener) {
-      Lampa.Listener.follow('app', function (e) {
-        if (e.type === 'ready') initPlugin();
-      });
-    } else {
-      initPlugin();
-    }
+    initPlugin();
+  } else if (window.Lampa && Lampa.Listener) {
+    Lampa.Listener.follow('app', function (e) {
+      if (e.type === 'ready') initPlugin();
+    });
   }
 })();

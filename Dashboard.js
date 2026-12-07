@@ -31,6 +31,7 @@
   var SYSTEM_WIDGETS = [
     { key: 'sys_continue_watch', rowId: 'continue_watch', title: 'Продолжить просмотр', hasStyle: true, defaultShow: true },
     { key: 'sys_mods_tv_continue', rowId: 'mods_tv_continue', title: 'Продолжить просмотр Mods TV', hasStyle: false, defaultShow: true },
+    { key: 'sys_mods_tv_favorites', rowId: 'mods_tv_favorites', title: 'Избранные каналы', hasStyle: false, defaultShow: true },
     { key: 'sys_recomend_watch', rowId: 'recomend_watch', title: 'Рекомендуем посмотреть', hasStyle: true, defaultShow: true },
     { key: 'sys_timetable_lately', rowId: 'timetable_lately', title: 'Ближайшие выходы эпизодов', hasStyle: false, defaultShow: true },
     { key: 'sys_timetable_recently', rowId: 'timetable_recently', title: 'Недавние выходы эпизодов', hasStyle: false, defaultShow: true }
@@ -216,8 +217,443 @@
 
     var MODS_TV_ROW_REGEX = /(mods'?s?[\s\-_]*tv|tv[\s\-_]*modss|эфирное\s*tv)/i;
 
+    function ensureFavChannelStyles() {
+      if (typeof document === 'undefined' || document.getElementById('cub-dash-fav-tv-style')) return;
+      var styleEl = document.createElement('style');
+      styleEl.id = 'cub-dash-fav-tv-style';
+      styleEl.textContent = [
+        '.cub-dash-fav-channel{width:12.75em;height:9em;background-color:#464646;-webkit-border-radius:1em;-moz-border-radius:1em;border-radius:1em;position:relative;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}',
+        '.cub-dash-fav-channel+.cub-dash-fav-channel{margin-left:1em}',
+        '.cub-dash-fav-channel__body{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;padding:1em;text-align:center;overflow:hidden;-webkit-border-radius:1em;border-radius:1em}',
+        '.cub-dash-fav-channel__ico{width:80%;max-height:100%;opacity:0;object-fit:contain}',
+        '.cub-dash-fav-channel.loaded .cub-dash-fav-channel__ico{opacity:1}',
+        '.cub-dash-fav-channel.small--icon .cub-dash-fav-channel__ico{width:6em;-webkit-border-radius:.7em;border-radius:.7em}',
+        '.cub-dash-fav-channel__simb{font-size:3.6em;font-weight:900;line-height:.8;margin-bottom:.3em}',
+        '.cub-dash-fav-channel__name{text-align:center;font-size:1.15em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical;max-height:1.4em;width:100%}',
+        '.cub-dash-fav-channel.focus::before,.cub-dash-fav-channel.hover::before{content:"";position:absolute;top:-0.5em;left:-0.5em;right:-0.5em;bottom:-0.5em;border:.3em solid #fff;-webkit-border-radius:1.4em;-moz-border-radius:1.4em;border-radius:1.4em;pointer-events:none}'
+      ].join('');
+      (document.head || document.body || document.documentElement).appendChild(styleEl);
+    }
+
+    function cleanChannelName(raw) {
+      var s = String(raw || '').replace(/<\/?[^>]+(>|$)/g, '').trim();
+      return s || 'TV';
+    }
+
+    function recordChannelPlayHistory(channel) {
+      if (!channel || !channel.url || !window.Lampa || !Lampa.Storage) return;
+      var keys = ['iptv_play_history_main_board'];
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('iptv_modss_play_history_main_board') !== null) {
+          keys.push('iptv_modss_play_history_main_board');
+        }
+      } catch (e) {}
+      for (var i = 0; i < keys.length; i++) {
+        try {
+          var key = keys[i];
+          var board = Lampa.Storage.cache ? Lampa.Storage.cache(key, 20, []) : Lampa.Storage.get(key, []);
+          if (!Array.isArray(board)) continue;
+          for (var j = board.length - 1; j >= 0; j--) {
+            if (board[j] && board[j].url === channel.url) {
+              board.splice(j, 1);
+            }
+          }
+          var cleanEntry = {
+            name: channel.name,
+            url: channel.url,
+            logo: channel.logo || '',
+            group: channel.group || ''
+          };
+          if (channel.catchup) cleanEntry.catchup = channel.catchup;
+          board.push(cleanEntry);
+          Lampa.Storage.set(key, board);
+        } catch (err) {}
+      }
+    }
+
+    function FavChannelCard(data, playlist) {
+      var _self = this;
+      this.data = data || {};
+      this.playlist = Array.isArray(playlist) && playlist.length ? playlist : [this.data];
+      this.card = null;
+      this.icon = null;
+      this._fallbackRendered = false;
+
+      function showFallbackText() {
+        if (_self._fallbackRendered || !_self.card) return;
+        _self._fallbackRendered = true;
+        if (_self.icon) _self.icon.style.display = 'none';
+        var body = _self.card.querySelector('.cub-dash-fav-channel__body');
+        if (!body) return;
+        var clean = cleanChannelName(_self.data.name);
+        var alnum = clean.replace(/[^a-zа-яё0-9]/gi, '').toUpperCase();
+        var simb = document.createElement('div');
+        simb.className = 'cub-dash-fav-channel__simb';
+        simb.textContent = clean.length <= 3 ? clean.toUpperCase() : (alnum ? alnum.charAt(0) : clean.charAt(0).toUpperCase());
+        var nameEl = document.createElement('div');
+        nameEl.className = 'cub-dash-fav-channel__name';
+        nameEl.textContent = clean;
+        body.appendChild(simb);
+        body.appendChild(nameEl);
+      }
+
+      this.create = function () {
+        ensureFavChannelStyles();
+        var root = document.createElement('div');
+        root.className = 'cub-dash-fav-channel selector layer--visible layer--render';
+        var body = document.createElement('div');
+        body.className = 'cub-dash-fav-channel__body';
+        var img = document.createElement('img');
+        img.className = 'cub-dash-fav-channel__ico';
+        body.appendChild(img);
+        root.appendChild(body);
+
+        this.card = root;
+        this.icon = img;
+
+        img.onload = function () {
+          if (!_self.card) return;
+          _self.card.classList.add('loaded');
+          var logoStr = String(_self.data.logo || '');
+          if (logoStr.indexOf('epg.it999') === -1) {
+            _self.card.classList.add('small--icon');
+          }
+        };
+        img.onerror = function () {
+          showFallbackText();
+        };
+
+        root.addEventListener('visible', function () {
+          _self.visible();
+        });
+        root.addEventListener('hover:focus', function () {
+          if (_self.onFocus) _self.onFocus(_self.card, _self.data);
+        });
+        root.addEventListener('hover:hover', function () {
+          if (_self.onHover) _self.onHover(_self.card, _self.data);
+        });
+        root.addEventListener('hover:enter', function () {
+          if (!_self.data || !_self.data.url || !window.Lampa || !Lampa.Player) return;
+          recordChannelPlayHistory(_self.data);
+          var playItem = {
+            title: cleanChannelName(_self.data.name),
+            url: _self.data.url,
+            tv: true
+          };
+          if (Lampa.Player.runas) {
+            Lampa.Player.runas(Lampa.Storage.field('player_iptv'));
+          }
+          Lampa.Player.play(playItem);
+          if (Lampa.Player.playlist) {
+            Lampa.Player.playlist(_self.playlist.filter(function (ch) {
+              return ch && ch.url;
+            }).map(function (ch) {
+              return {
+                title: cleanChannelName(ch.name),
+                url: ch.url,
+                tv: true
+              };
+            }));
+          }
+        });
+      };
+
+      this.visible = function () {
+        if (!this.card || !this.icon) return;
+        var logo = this.data && (this.data.logo || this.data.icon || this.data.img);
+        if (logo) {
+          if (!this.icon.getAttribute('src')) {
+            this.icon.src = logo;
+          }
+        } else {
+          showFallbackText();
+        }
+        if (this.onVisible) this.onVisible(this.card, this.data);
+      };
+
+      this.emit = function () {};
+      this.use = function () {};
+
+      this.render = function (js) {
+        return js ? this.card : $(this.card);
+      };
+
+      this.destroy = function () {
+        if (this.icon) {
+          this.icon.onload = null;
+          this.icon.onerror = null;
+          this.icon.removeAttribute('src');
+        }
+        if (this.card && this.card.parentNode) {
+          this.card.parentNode.removeChild(this.card);
+        }
+        this.card = null;
+        this.icon = null;
+      };
+    }
+
+    function normalizeFavoriteChannels(rawList) {
+      if (!Array.isArray(rawList) || !rawList.length) return [];
+      var seen = {};
+      var out = [];
+
+      for (var i = 0; i < rawList.length; i++) {
+        var entry = rawList[i];
+        if (!entry || typeof entry !== 'object') continue;
+        var ch = (entry.value && typeof entry.value === 'object' && (entry.value.url || entry.value.name))
+          ? entry.value
+          : entry;
+        var url = ch.url || ch.stream || '';
+        var name = ch.name || ch.title || '';
+        if (!url) continue;
+        var dedupKey = url + '||' + name;
+        if (seen[dedupKey]) continue;
+        seen[dedupKey] = true;
+        out.push({
+          name: name || 'TV',
+          url: url,
+          logo: ch.logo || ch.icon || ch.img || '',
+          group: ch.group || '',
+          catchup: ch.catchup,
+          view: Number(ch.view) || 0,
+          added: Number(ch.added || entry.time) || 0
+        });
+      }
+
+      var sortType = Lampa.Storage.get('iptv_modss_favotite_sort', Lampa.Storage.get('iptv_favotite_sort', 'add'));
+      if (sortType === 'name') {
+        out.sort(function (a, b) {
+          var na = cleanChannelName(a.name).toLowerCase();
+          var nb = cleanChannelName(b.name).toLowerCase();
+          return na < nb ? -1 : na > nb ? 1 : 0;
+        });
+      } else if (sortType === 'view') {
+        out.sort(function (a, b) {
+          return (b.view || 0) - (a.view || 0);
+        });
+      } else {
+        out.sort(function (a, b) {
+          return (a.added || 0) - (b.added || 0);
+        });
+      }
+
+      return out;
+    }
+
+    function readFavoritesFromLocalStorage() {
+      var directKeys = [
+        'iptv_modss_favorite_channels',
+        'modss_iptv_favorite_channels',
+        'mds_iptv_favorite_channels',
+        'modss_tv_favorite_channels',
+        'iptv_favorite_channels'
+      ];
+      for (var i = 0; i < directKeys.length; i++) {
+        var list = Lampa.Storage.get(directKeys[i], []);
+        if (typeof list === 'string') {
+          try { list = JSON.parse(list); } catch (e) { list = []; }
+        }
+        var norm = normalizeFavoriteChannels(list);
+        if (norm.length) return norm;
+      }
+
+      try {
+        if (typeof localStorage !== 'undefined') {
+          for (var k = 0; k < localStorage.length; k++) {
+            var lsKey = localStorage.key(k);
+            if (!lsKey || !/^(iptv|modss|mds).*fav/i.test(lsKey)) continue;
+            var raw = localStorage.getItem(lsKey);
+            if (!raw || raw.charAt(0) !== '[') continue;
+            var parsed = JSON.parse(raw);
+            var found = normalizeFavoriteChannels(parsed);
+            if (found.length) return found;
+          }
+        }
+      } catch (err) {}
+
+      return [];
+    }
+
+    function readFavoritesFromDbName(dbName, allowProbeAbort, cb) {
+      var finished = false;
+      function finish(items) {
+        if (finished) return;
+        finished = true;
+        cb(items || []);
+      }
+
+      try {
+        var createdPhantom = false;
+        var req = window.indexedDB.open(dbName);
+        req.onupgradeneeded = function (e) {
+          if (allowProbeAbort || e.oldVersion === 0) {
+            createdPhantom = true;
+            try {
+              e.target.transaction.abort();
+            } catch (err) {}
+          }
+        };
+        req.onerror = function () {
+          finish([]);
+        };
+        req.onblocked = function () {
+          finish([]);
+        };
+        req.onsuccess = function () {
+          var db = req.result;
+          if (!db) return finish([]);
+          if (createdPhantom) {
+            try { db.close(); } catch (e1) {}
+            try { window.indexedDB.deleteDatabase(dbName); } catch (e2) {}
+            return finish([]);
+          }
+          if (!db.objectStoreNames || !db.objectStoreNames.contains('favorites')) {
+            try { db.close(); } catch (e3) {}
+            return finish([]);
+          }
+          try {
+            var tx = db.transaction(['favorites'], 'readonly');
+            var store = tx.objectStore('favorites');
+            var getAllReq = store.getAll();
+            getAllReq.onsuccess = function () {
+              var res = getAllReq.result || [];
+              try { db.close(); } catch (e4) {}
+              finish(normalizeFavoriteChannels(res));
+            };
+            getAllReq.onerror = function () {
+              try { db.close(); } catch (e5) {}
+              finish([]);
+            };
+          } catch (txErr) {
+            try { db.close(); } catch (e6) {}
+            finish([]);
+          }
+        };
+      } catch (openErr) {
+        finish([]);
+      }
+    }
+
+    function loadModsTvFavoriteChannels(callback) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (!settled) {
+          settled = true;
+          callback(readFavoritesFromLocalStorage());
+        }
+      }, 1500);
+
+      function done(channels) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (channels && channels.length) {
+          callback(channels);
+        } else {
+          callback(readFavoritesFromLocalStorage());
+        }
+      }
+
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        return done([]);
+      }
+
+      function scanDbQueue(names, idx, allowProbeAbort) {
+        if (idx >= names.length) return done([]);
+        readFavoritesFromDbName(names[idx], allowProbeAbort, function (items) {
+          if (items && items.length) return done(items);
+          scanDbQueue(names, idx + 1, allowProbeAbort);
+        });
+      }
+
+      if (typeof window.indexedDB.databases === 'function') {
+        try {
+          window.indexedDB.databases().then(function (dbs) {
+            if (!Array.isArray(dbs) || !dbs.length) return done([]);
+            var candidates = [];
+            for (var i = 0; i < dbs.length; i++) {
+              var name = dbs[i] && dbs[i].name ? String(dbs[i].name) : '';
+              if (name && /(modss|mds|iptv)/i.test(name)) {
+                candidates.push(name);
+              }
+            }
+            // Приоритет базам Mods TV перед стандартным CUB IPTV
+            candidates.sort(function (a, b) {
+              var aMods = /(modss|mds)/i.test(a) ? 0 : 1;
+              var bMods = /(modss|mds)/i.test(b) ? 0 : 1;
+              return aMods - bMods;
+            });
+            scanDbQueue(candidates, 0, false);
+          })['catch'](function () {
+            scanDbQueue([
+              'lampa_modss_iptv',
+              'lampa_iptv_modss',
+              'lampa_mds_iptv',
+              'lampa_modss_tv',
+              'lampa_cub_iptv'
+            ], 0, true);
+          });
+          return;
+        } catch (e) {}
+      }
+
+      scanDbQueue([
+        'lampa_modss_iptv',
+        'lampa_iptv_modss',
+        'lampa_mds_iptv',
+        'lampa_modss_tv',
+        'lampa_cub_iptv'
+      ], 0, true);
+    }
+
+    function createModsTvFavoritesRow() {
+      var fn = function (call) {
+        if (!isSectionShown('sys_mods_tv_favorites')) {
+          return call();
+        }
+        loadModsTvFavoriteChannels(function (channels) {
+          if (!Array.isArray(channels) || !channels.length) {
+            return call();
+          }
+          var fullPlaylist = channels.slice();
+          var cardsLimit = parseInt(Lampa.Storage.get('cub_dash_cards_limit', '0'), 10) || 0;
+          var visibleList = (cardsLimit > 0 && channels.length > cardsLimit)
+            ? channels.slice(0, cardsLimit)
+            : channels.slice();
+
+          var results = visibleList.map(function (ch) {
+            var item = {
+              name: ch.name,
+              title: cleanChannelName(ch.name),
+              url: ch.url,
+              logo: ch.logo,
+              group: ch.group,
+              catchup: ch.catchup
+            };
+            item.params = {
+              createInstance: function (el) {
+                return new FavChannelCard(el, fullPlaylist);
+              }
+            };
+            return item;
+          });
+
+          call({
+            _cub_section: 'sys_mods_tv_favorites',
+            title: 'Избранные каналы',
+            results: results
+          });
+        });
+      };
+
+      fn._cub_wrapped = true;
+      fn._cub_section = 'sys_mods_tv_favorites';
+      return fn;
+    }
+
     function isModsTvPayload(json) {
       if (!json || typeof json !== 'object') return false;
+      if (json._cub_section === 'sys_mods_tv_favorites') return false;
       if (json.line_type === 'iptv') return true;
       var title = String(json.title || '');
       if (title && MODS_TV_ROW_REGEX.test(title)) return true;
@@ -284,6 +720,7 @@
     // Дополнительное определение по готовому JSON (резервный контур)
     function detectResponseKey(json) {
       if (!json) return null;
+      if (json._cub_section) return json._cub_section;
       if (isModsTvPayload(json)) return 'sys_mods_tv_continue';
 
       var urlInfo = String(json.url || '');
@@ -707,6 +1144,12 @@
           var res = origContentRowsCall.apply(this, arguments);
           var addedWidgetsCount = Math.max(0, calls.length - beforeLen);
 
+          if (isSectionShown('sys_mods_tv_favorites')) {
+            var favInsertAt = Math.min(calls.length, 1 + addedWidgetsCount);
+            calls.splice(favInsertAt, 0, createModsTvFavoritesRow());
+            addedWidgetsCount += 1;
+          }
+
           if (personalRows.length) {
             var pos = Lampa.Storage.get('cub_dash_inject_pos', 'top');
             if (pos === 'after_main') {
@@ -787,6 +1230,7 @@
         var lines = root.querySelectorAll('.items-line');
         for (var i = 0; i < lines.length; i++) {
           var line = lines[i];
+          if (line.querySelector('.cub-dash-fav-channel')) continue;
           var titleEl = line.querySelector('.items-line__title');
           var titleTxt = titleEl ? (titleEl.textContent || '').trim() : '';
           var hasChannelCard = Boolean(line.querySelector('.iptv-channel--main, .iptv-channel'));
@@ -830,7 +1274,7 @@
       if (window.Lampa && Lampa.Manifest) {
         Lampa.Manifest.plugins = {
           type: 'other',
-          version: '2.1.0',
+          version: '2.2.0',
           name: 'CUB Dashboard',
           description: 'Полная настройка разделов, виджетов, персональных списков и стилей карточек главной страницы CUB',
           component: COMPONENT_NAME

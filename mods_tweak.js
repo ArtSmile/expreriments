@@ -2,7 +2,7 @@
   'use strict';
 
   var PLUGIN_ID = 'mods_tweak';
-  var PLUGIN_VERSION = '1.1.1';
+  var PLUGIN_VERSION = '1.1.2';
 
   // Настройки плагина
   var KEY_SYNC_WATCHED = 'mods_tweak_sync_watched';
@@ -768,42 +768,36 @@
   // =========================================================================
 
   var TV_MODSS_REGEX = /^(tv[\s\-–—_]*modss(?:'s)?|modss(?:'s)?[\s\-–—_]*tv)$/i;
+  var TIMER_TEXT_REGEX = /^\d{1,2}[.:]\d{2}(?:\s*(?:с|сек|s|sec))?$/i;
+  var TIMER_CLASS_REGEX = /(timer|loader|count|wait|busy)/i;
 
-  function ensureRenameStyles() {
-    if (typeof document === 'undefined') return;
-    if (!document.getElementById('mods-tweak-ui-style')) {
-      var styleEl = document.createElement('style');
-      styleEl.id = 'mods-tweak-ui-style';
-      // CSS-фиксация исключает любое мигание «MODS's» <-> «Смотреть» при кликах, возврате назад и фоновых апдейтах MODS's
-      styleEl.textContent = [
-        'body.mods-tweak--rename-btn .full-start__button.view--modss_online > span{display:none !important}',
-        'body.mods-tweak--rename-btn .full-start__button.view--modss_online::after{content:"Смотреть";display:block;margin-left:0.75em;margin-top:-0.2em;white-space:nowrap}'
-      ].join('');
-      (document.head || document.body || document.documentElement).appendChild(styleEl);
+  function findPrimaryButtonLabelSpan(btn) {
+    if (!btn || !btn.children) return null;
+    for (var i = 0; i < btn.children.length; i++) {
+      var ch = btn.children[i];
+      if (!ch || ch.tagName !== 'SPAN') continue;
+      if (ch.className && TIMER_CLASS_REGEX.test(String(ch.className))) continue;
+      return ch;
     }
-    if (document.body) {
-      if (getBoolSetting(KEY_RENAME_CARD_BTN, true)) {
-        document.body.classList.add('mods-tweak--rename-btn');
-      } else {
-        document.body.classList.remove('mods-tweak--rename-btn');
-      }
-    }
+    return null;
   }
 
   function applyUiRenames() {
-    ensureRenameStyles();
-
     var renameBtn = getBoolSetting(KEY_RENAME_CARD_BTN, true);
     var renameMenu = getBoolSetting(KEY_RENAME_TV_MENU, true);
 
     var btns = document.querySelectorAll('.full-start__button.view--modss_online');
     for (var i = 0; i < btns.length; i++) {
-      var span = btns[i].querySelector('span');
+      var span = findPrimaryButtonLabelSpan(btns[i]);
       if (!span) continue;
+      var rawSpanText = (span.textContent || '').trim();
+      // Не перезаписываем активный таймер обратного отсчёта (например, 01.30)
+      if (rawSpanText && TIMER_TEXT_REGEX.test(rawSpanText)) continue;
+
       if (renameBtn) {
         if (span.textContent !== 'Смотреть') {
-          if (!span.getAttribute('data-mods-orig')) {
-            span.setAttribute('data-mods-orig', span.textContent || "MODS's");
+          if (rawSpanText && !span.getAttribute('data-mods-orig')) {
+            span.setAttribute('data-mods-orig', span.textContent);
           }
           span.textContent = 'Смотреть';
         }
@@ -870,7 +864,12 @@
 
       for (var i = 0; i < mutations.length; i++) {
         var m = mutations[i];
-        if (m.type === 'characterData') {
+        if (m.type === 'attributes') {
+          if (m.target && m.target.nodeType === 1 && m.target.classList && m.target.classList.contains('view--modss_online')) {
+            needSync = true;
+            break;
+          }
+        } else if (m.type === 'characterData') {
           var p = m.target && m.target.parentNode;
           if (isRenameRelevantElement(p)) {
             needSync = true;
@@ -907,7 +906,9 @@
     observer.observe(document.body, {
       childList: true,
       subtree: true,
-      characterData: true
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class']
     });
   }
 

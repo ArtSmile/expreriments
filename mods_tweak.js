@@ -2,7 +2,7 @@
   'use strict';
 
   var PLUGIN_ID = 'mods_tweak';
-  var PLUGIN_VERSION = '1.1.0';
+  var PLUGIN_VERSION = '1.1.1';
 
   // Настройки плагина
   var KEY_SYNC_WATCHED = 'mods_tweak_sync_watched';
@@ -768,73 +768,139 @@
   // =========================================================================
 
   var TV_MODSS_REGEX = /^(tv[\s\-–—_]*modss(?:'s)?|modss(?:'s)?[\s\-–—_]*tv)$/i;
-  var uiObserverScheduled = false;
+
+  function ensureRenameStyles() {
+    if (typeof document === 'undefined') return;
+    if (!document.getElementById('mods-tweak-ui-style')) {
+      var styleEl = document.createElement('style');
+      styleEl.id = 'mods-tweak-ui-style';
+      // CSS-фиксация исключает любое мигание «MODS's» <-> «Смотреть» при кликах, возврате назад и фоновых апдейтах MODS's
+      styleEl.textContent = [
+        'body.mods-tweak--rename-btn .full-start__button.view--modss_online > span{display:none !important}',
+        'body.mods-tweak--rename-btn .full-start__button.view--modss_online::after{content:"Смотреть";display:block;margin-left:0.75em;margin-top:-0.2em;white-space:nowrap}'
+      ].join('');
+      (document.head || document.body || document.documentElement).appendChild(styleEl);
+    }
+    if (document.body) {
+      if (getBoolSetting(KEY_RENAME_CARD_BTN, true)) {
+        document.body.classList.add('mods-tweak--rename-btn');
+      } else {
+        document.body.classList.remove('mods-tweak--rename-btn');
+      }
+    }
+  }
 
   function applyUiRenames() {
+    ensureRenameStyles();
+
     var renameBtn = getBoolSetting(KEY_RENAME_CARD_BTN, true);
     var renameMenu = getBoolSetting(KEY_RENAME_TV_MENU, true);
 
-    if (renameBtn) {
-      var btns = document.querySelectorAll('.full-start__button.view--modss_online');
-      for (var i = 0; i < btns.length; i++) {
-        var span = btns[i].querySelector('span');
-        if (span && span.textContent !== 'Смотреть') {
+    var btns = document.querySelectorAll('.full-start__button.view--modss_online');
+    for (var i = 0; i < btns.length; i++) {
+      var span = btns[i].querySelector('span');
+      if (!span) continue;
+      if (renameBtn) {
+        if (span.textContent !== 'Смотреть') {
+          if (!span.getAttribute('data-mods-orig')) {
+            span.setAttribute('data-mods-orig', span.textContent || "MODS's");
+          }
           span.textContent = 'Смотреть';
+        }
+      } else {
+        var origBtnText = span.getAttribute('data-mods-orig');
+        if (origBtnText && span.textContent === 'Смотреть') {
+          span.textContent = origBtnText;
         }
       }
     }
 
-    if (renameMenu) {
-      var menuNodes = document.querySelectorAll('.menu__item .menu__text, .menu-edit-list__title');
-      for (var j = 0; j < menuNodes.length; j++) {
-        var txt = (menuNodes[j].textContent || '').trim();
+    var menuNodes = document.querySelectorAll('.menu__item .menu__text, .menu-edit-list__title');
+    for (var j = 0; j < menuNodes.length; j++) {
+      var el = menuNodes[j];
+      var txt = (el.textContent || '').trim();
+      if (renameMenu) {
         if (txt && txt !== 'Эфирное TV' && TV_MODSS_REGEX.test(txt)) {
-          menuNodes[j].textContent = 'Эфирное TV';
+          if (!el.getAttribute('data-mods-orig')) {
+            el.setAttribute('data-mods-orig', txt);
+          }
+          el.textContent = 'Эфирное TV';
+        }
+      } else {
+        var origMenuText = el.getAttribute('data-mods-orig');
+        if (origMenuText && txt === 'Эфирное TV') {
+          el.textContent = origMenuText;
         }
       }
     }
   }
 
-  function scheduleUiRenames() {
-    if (uiObserverScheduled) return;
-    uiObserverScheduled = true;
-    var run = function () {
-      uiObserverScheduled = false;
-      applyUiRenames();
-    };
-    if (typeof Promise !== 'undefined') {
-      Promise.resolve().then(run);
-    } else {
-      setTimeout(run, 0);
+  function isRenameRelevantElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var cl = el.classList;
+    if (cl) {
+      if (
+        cl.contains('view--modss_online') ||
+        cl.contains('menu__text') ||
+        cl.contains('menu__item') ||
+        cl.contains('menu-edit-list__title')
+      ) {
+        return true;
+      }
     }
+    if (
+      el.tagName === 'SPAN' &&
+      el.parentNode &&
+      el.parentNode.nodeType === 1 &&
+      el.parentNode.classList &&
+      el.parentNode.classList.contains('view--modss_online')
+    ) {
+      return true;
+    }
+    return false;
   }
 
   function startUiRenameObserver() {
     applyUiRenames();
     if (typeof MutationObserver === 'undefined' || !document.body) return;
 
+    // Выполняем applyUiRenames синхронно внутри микрозадачи MutationObserver (до отрисовки кадра браузером!)
     var observer = new MutationObserver(function (mutations) {
+      var needSync = false;
+
       for (var i = 0; i < mutations.length; i++) {
         var m = mutations[i];
         if (m.type === 'characterData') {
           var p = m.target && m.target.parentNode;
-          if (p && p.nodeType === 1 && (p.classList.contains('menu__text') || (p.tagName === 'SPAN' && p.parentNode && p.parentNode.classList && p.parentNode.classList.contains('view--modss_online')))) {
-            scheduleUiRenames();
-            return;
+          if (isRenameRelevantElement(p)) {
+            needSync = true;
+            break;
           }
-        } else if (m.addedNodes && m.addedNodes.length) {
-          for (var n = 0; n < m.addedNodes.length; n++) {
-            var node = m.addedNodes[n];
-            if (node.nodeType !== 1) continue;
-            if (
-              (node.classList && (node.classList.contains('view--modss_online') || node.classList.contains('menu__item') || node.classList.contains('menu__text'))) ||
-              (node.querySelector && node.querySelector('.view--modss_online, .menu__item .menu__text, .menu-edit-list__title'))
-            ) {
-              scheduleUiRenames();
-              return;
+        } else if (m.type === 'childList') {
+          // jQuery .text() / .html() заменяет дочерний Text-узел (nodeType === 3) на самом m.target (<span> или .menu__text)
+          if (isRenameRelevantElement(m.target)) {
+            needSync = true;
+            break;
+          }
+          if (m.addedNodes && m.addedNodes.length) {
+            for (var n = 0; n < m.addedNodes.length; n++) {
+              var node = m.addedNodes[n];
+              if (node.nodeType !== 1) continue;
+              if (
+                isRenameRelevantElement(node) ||
+                (node.querySelector && node.querySelector('.view--modss_online, .menu__item .menu__text, .menu-edit-list__title'))
+              ) {
+                needSync = true;
+                break;
+              }
             }
+            if (needSync) break;
           }
         }
+      }
+
+      if (needSync) {
+        applyUiRenames();
       }
     });
 
@@ -886,6 +952,11 @@
     // 2) Отдельный экран всех сезонов и серий ('episodes') и экран 'modss_online'
     Lampa.Listener.follow('activity', function (e) {
       if (!e || !e.object) return;
+
+      if (e.object.component === 'full' && (e.type === 'start' || e.type === 'archive' || e.type === 'back')) {
+        applyUiRenames();
+        setTimeout(applyUiRenames, 50);
+      }
 
       if ((e.type === 'start' || e.type === 'archive') && e.object.component === 'episodes' && e.object.card) {
         var card = e.object.card;

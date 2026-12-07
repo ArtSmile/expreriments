@@ -2,10 +2,12 @@
   'use strict';
 
   var PLUGIN_ID = 'kinopoisk_releases';
-  var PLUGIN_VERSION = '1.0.0';
+  var PLUGIN_VERSION = '1.1.0';
   var STYLE_ID = 'kp-digital-releases-styles';
   var PAGE_SIZE = 20;
   var MIN_YEAR = 1997;
+  var MAX_PERSISTENT_CACHE_ENTRIES = 4000;
+  var MAX_SOURCE_SCAN_PER_STEP = 4;
 
   var KP_DIGITAL_URL = 'https://www.kinopoisk.ru/comingsoon/digital/compan/';
   var KP_DIGITAL_AJAX_URL = 'https://www.kinopoisk.ru/handler_digital/get_page/';
@@ -39,6 +41,14 @@
 
   var tmdbMap = {};
   var tmdbCacheLoaded = false;
+
+  // Быстрый сессионный кэш карточек (включая фолбэк-карточки) + дедупликация параллельных запросов по kp_id
+  var sessionResolvedMap = {};
+  var inFlightCardResolvers = {};
+
+  // Кэш сегодняшней ISO-даты (обновляется раз в минуту, без лишних аллокаций new Date() в циклах)
+  var cachedTodayIso = '';
+  var cachedTodayTs = 0;
 
   // Динамически синхронизируемые списки опций из #yearSelect и #monthSelect Кинопоиска
   var dynamicYearList = null;
@@ -95,11 +105,17 @@
   }
 
   function getTodayIso() {
-    var d = new Date();
+    var now = Date.now();
+    if (cachedTodayIso && now - cachedTodayTs < 60000) {
+      return cachedTodayIso;
+    }
+    var d = new Date(now);
     var y = d.getFullYear();
     var m = ('0' + (d.getMonth() + 1)).slice(-2);
     var day = ('0' + d.getDate()).slice(-2);
-    return y + '-' + m + '-' + day;
+    cachedTodayIso = y + '-' + m + '-' + day;
+    cachedTodayTs = now;
+    return cachedTodayIso;
   }
 
   // Будущим считается релиз, дата цифровой премьеры которого строго позже сегодняшнего дня
@@ -253,15 +269,46 @@
     }
   }
 
+  var PERSISTENT_CARD_FIELDS = [
+    'id', 'kinopoisk_id', 'imdb_id', 'source',
+    'title', 'original_title', 'name', 'original_name',
+    'release_date', 'first_air_date',
+    'poster_path', 'backdrop_path', 'poster', 'img', 'background_image',
+    'vote_average', 'vote_count', 'kp_rating', 'imdb_rating',
+    'genre_ids', 'overview', 'original_language', 'origin_country',
+    'release_quality', 'kp_is_serial', '_kp_rel_enriched'
+  ];
+
+  function slimCardForPersistentCache(card) {
+    if (!card || typeof card !== 'object') return card;
+    var slim = {};
+    for (var i = 0; i < PERSISTENT_CARD_FIELDS.length; i++) {
+      var key = PERSISTENT_CARD_FIELDS[i];
+      if (card[key] !== undefined && card[key] !== '') {
+        slim[key] = key === 'overview' && typeof card[key] === 'string'
+          ? card[key].slice(0, 460)
+          : card[key];
+      }
+    }
+    return slim;
+  }
+
   var saveCacheTimer = null;
   function scheduleSaveTmdbCache() {
     if (saveCacheTimer) return;
     saveCacheTimer = setTimeout(function () {
       saveCacheTimer = null;
       if (Lampa.Cache && typeof Lampa.Cache.rewriteData === 'function') {
+        var keys = Object.keys(tmdbMap);
+        if (keys.length > MAX_PERSISTENT_CACHE_ENTRIES) {
+          var dropCount = keys.length - MAX_PERSISTENT_CACHE_ENTRIES;
+          for (var i = 0; i < dropCount; i++) {
+            delete tmdbMap[keys[i]];
+          }
+        }
         Lampa.Cache.rewriteData('other', IDB_TMDB_CACHE_KEY, tmdbMap).catch(function () {});
       }
-    }, 1500);
+    }, 2000);
   }
 
   // =========================================================================
@@ -446,7 +493,14 @@
   function parsePremierItemsFromHtml(html) {
     if (!html || typeof html !== 'string') return [];
 
-    var parts = html.split(/<div\s+class=["']premier_item["']\s+/i);
+    // Вырезаем только контейнер списка релизов, чтобы не гонять регулярки по 130+ КБ шапки, скриптов и подвала Кинопоиска
+    var scope = html;
+    var listStart = scope.indexOf('premier_list');
+    if (listStart !== -1) {
+      scope = scope.slice(listStart);
+    }
+
+    var parts = scope.split(/<div\s+class=["']premier_item["']\s+/i);
     if (parts.length <= 1) return [];
 
     var out = [];
@@ -460,12 +514,13 @@
       var startDate = dateMatch ? dateMatch[1] : '';
 
       var nameBlockMatch = block.match(/<span\s+class=["']name["'][^>]*>([\s\S]*?)<\/span>/i);
-      var nameHtml = nameBlockMatch ? nameBlockMatch[1] : '';
+      if (!nameBlockMatch) continue;
+      var nameHtml = nameBlockMatch[1];
       var isSerial = /href=["']\/series\//i.test(nameHtml);
       var ruTitle = stripTags(nameHtml);
       if (!ruTitle) continue;
 
-      var afterName = block.split(/<span\s+class=["']name["'][^>]*>[\s\S]*?<\/span>/i)[1] || '';
+      var afterName = block.slice(nameBlockMatch.index + nameBlockMatch[0].length);
       var origSpanMatch = afterName.match(/^\s*<span>([\s\S]*?)<\/span>/i);
       var parsedOrig = parseOriginalTitleAndYear(origSpanMatch ? stripTags(origSpanMatch[1]) : '');
 
@@ -512,9 +567,9 @@
     if (!q) return '';
     var low = q.toLowerCase().replace(/[\s\-_.]/g, '');
     if (low.indexOf('4k') !== -1 || low.indexOf('2160') !== -1 || low.indexOf('uhd') !== -1) return '4K';
-    if (low.indexOf('bdrip') !== -1 || low.indexOf('bluray') !== -1 || low.indexOf('remux') !== -1) return 'bdrip';
-    if (low === 'ts' || low === 'tc' || low.indexOf('telesync') !== -1 || low.indexOf('telecine') !== -1 || low.indexOf('cam') !== -1) return 'ts';
-    if (low.indexOf('web') !== -1 || low.indexOf('hdrip') !== -1 || low.indexOf('dvd') !== -1 || low.indexOf('hdtv') !== -1) return 'webdl';
+    if (low.indexOf('bdrip') !== -1 || low.indexOf('bluray') !== -1 || low.indexOf('remux') !== -1) return 'BDRip';
+    if (low === 'ts' || low === 'tc' || low.indexOf('telesync') !== -1 || low.indexOf('telecine') !== -1 || low.indexOf('cam') !== -1) return 'TS';
+    if (low.indexOf('web') !== -1 || low.indexOf('hdrip') !== -1 || low.indexOf('dvd') !== -1 || low.indexOf('hdtv') !== -1) return 'WEBDL';
     return q;
   }
 
@@ -527,6 +582,7 @@
       source: 'tmdb',
       poster: raw.posterUrl || './img/img_broken.svg',
       img: raw.posterUrl || './img/img_broken.svg',
+      background_image: raw.posterUrl || '',
       vote_average: raw.kpRating ? parseFloat(raw.kpRating) : 0,
       kp_rating: raw.kpRating || '',
       kp_year: raw.year ? Number(raw.year) : 0,
@@ -551,6 +607,63 @@
     }
 
     return card;
+  }
+
+  // Быстрая сборка полноценной TMDB-совместимой карточки напрямую из ответа Alloha (за 1 запрос без второго похода в api.themoviedb.org)
+  function buildCardDirectlyFromAlloha(allohaMeta, raw, existingCached) {
+    var base = {};
+    if (existingCached && typeof existingCached === 'object' && !existingCached.kp_fallback) {
+      for (var k in existingCached) {
+        if (Object.prototype.hasOwnProperty.call(existingCached, k)) {
+          base[k] = existingCached[k];
+        }
+      }
+    }
+
+    var isTv = Number(allohaMeta.category) === 2 || Boolean(raw.isSerial && !allohaMeta.category);
+    var ruTitle = raw.russianTitle || allohaMeta.name || allohaMeta.original_name || '';
+    var origTitle = allohaMeta.original_name || raw.originalTitle || ruTitle;
+    var prodYear = String(raw.year || allohaMeta.year || (raw.digitalDate ? raw.digitalDate.slice(0, 4) : '') || '');
+    var fullDate = allohaMeta.premiere_ru || allohaMeta.premiere || (prodYear ? prodYear + '-01-01' : raw.digitalDate || '');
+    var posterUrl = raw.posterUrl || allohaMeta.poster || base.poster || './img/img_broken.svg';
+    var kpVote = raw.kpRating ? parseFloat(raw.kpRating) : (allohaMeta.rating_kp ? parseFloat(Number(allohaMeta.rating_kp).toFixed(1)) : 0);
+    var imdbVote = allohaMeta.rating_imdb ? parseFloat(Number(allohaMeta.rating_imdb).toFixed(1)) : 0;
+
+    base.id = Number(allohaMeta.id_tmdb);
+    base.kinopoisk_id = String(raw.kp_id);
+    if (allohaMeta.id_imdb) base.imdb_id = String(allohaMeta.id_imdb);
+    base.source = 'tmdb';
+    delete base.kp_fallback;
+
+    if (isTv) {
+      if (!base.name) base.name = ruTitle;
+      if (!base.original_name) base.original_name = origTitle;
+      if (!base.first_air_date) base.first_air_date = fullDate;
+      delete base.title;
+      delete base.original_title;
+    } else {
+      if (!base.title) base.title = ruTitle;
+      if (!base.original_title) base.original_title = origTitle;
+      if (!base.release_date) base.release_date = fullDate;
+      delete base.name;
+      delete base.original_name;
+    }
+
+    if (!base.poster_path) {
+      base.poster = posterUrl;
+      base.img = posterUrl;
+    }
+    if (!base.backdrop_path && !base.background_image) {
+      base.background_image = allohaMeta.poster || posterUrl;
+    }
+    if (!base.overview && allohaMeta.description) {
+      base.overview = String(allohaMeta.description).slice(0, 460);
+    }
+    if (!base.vote_average || base.vote_average <= 0) {
+      base.vote_average = kpVote || imdbVote || 0;
+    }
+
+    return mergeTmdbCardWithReleaseMeta(base, raw, allohaMeta);
   }
 
   function mergeTmdbCardWithReleaseMeta(tmdbBase, raw, allohaMeta) {
@@ -588,41 +701,77 @@
     }
 
     if (!card.poster_path && raw.posterUrl) {
-      card.poster = raw.posterUrl;
-      card.img = raw.posterUrl;
+      card.poster = card.poster || raw.posterUrl;
+      card.img = card.img || raw.posterUrl;
     }
 
     return card;
   }
 
-  function resolveSingleReleaseCard(raw, timeoutMs, callback) {
+  function resolveSingleReleaseCard(raw, timeoutMs, callback, forceDeepTmdb) {
     var kpId = String(raw.kp_id);
+    var isFuture = isFutureReleaseDate(raw.digitalDate);
     var cached = tmdbMap[kpId];
-    if (cached && cached.id && !cached.kp_fallback && cached._kp_rel_enriched) {
+
+    // 1. Мгновенный возврат из постоянного кэша (для будущих релизов подходит и общий кэш kp_wl_tmdb_map_v1 без запроса к Alloha)
+    if (!forceDeepTmdb && cached && cached.id && !cached.kp_fallback && (cached._kp_rel_enriched || isFuture)) {
       callback(mergeTmdbCardWithReleaseMeta(cached, raw, null));
       return;
     }
 
-    var finished = false;
-    var guardTimer = setTimeout(function () {
-      if (finished) return;
-      finished = true;
-      if (cached && cached.id && !cached.kp_fallback) {
-        callback(mergeTmdbCardWithReleaseMeta(cached, raw, null));
-      } else {
+    // 2. Мгновенный возврат из сессионного кэша (включая ранее обработанные фолбэк-карточки)
+    if (!forceDeepTmdb && sessionResolvedMap[kpId]) {
+      var sessHit = sessionResolvedMap[kpId];
+      if (sessHit.kp_fallback) {
+        raw.releaseQuality = sessHit.release_quality || '';
         callback(buildFallbackCard(raw));
+      } else {
+        callback(mergeTmdbCardWithReleaseMeta(sessHit, raw, null));
       }
-    }, timeoutMs || 2200);
+      return;
+    }
 
-    function done(cardResult) {
+    // 3. Дедупликация параллельных запросов к одному и тому же kp_id
+    if (!forceDeepTmdb && inFlightCardResolvers[kpId]) {
+      inFlightCardResolvers[kpId].push(callback);
+      return;
+    }
+
+    var waiters = forceDeepTmdb ? [callback] : (inFlightCardResolvers[kpId] = [callback]);
+    var finished = false;
+    var effectiveTimeout = timeoutMs || 1800;
+
+    function finishAll(cardResult) {
       if (finished) return;
       finished = true;
       clearTimeout(guardTimer);
-      callback(cardResult);
+      if (!forceDeepTmdb) {
+        delete inFlightCardResolvers[kpId];
+        sessionResolvedMap[kpId] = cardResult;
+      }
+      for (var w = 0; w < waiters.length; w++) {
+        waiters[w](cardResult);
+      }
     }
 
+    var guardTimer = setTimeout(function () {
+      if (finished) return;
+      if (cached && cached.id && !cached.kp_fallback) {
+        finishAll(mergeTmdbCardWithReleaseMeta(cached, raw, null));
+      } else {
+        finishAll(buildFallbackCard(raw));
+      }
+    }, effectiveTimeout);
+
     var net = new Lampa.Reguest();
-    net.timeout(timeoutMs || 2200);
+    net.timeout(effectiveTimeout);
+
+    function persistAndFinish(cardObj) {
+      cardObj._kp_rel_enriched = true;
+      tmdbMap[kpId] = slimCardForPersistentCache(cardObj);
+      scheduleSaveTmdbCache();
+      finishAll(cardObj);
+    }
 
     function searchTmdbByTitle(isTv, queryTitle, year, cb) {
       if (!queryTitle || !Lampa.TMDB) {
@@ -636,23 +785,6 @@
         Lampa.TMDB.api(q),
         function (res) {
           cb(res && Array.isArray(res.results) && res.results[0] ? res.results[0] : null);
-        },
-        function () {
-          cb(null);
-        }
-      );
-    }
-
-    function fetchTmdbById(isTv, tmdbId, cb) {
-      if (!tmdbId || !Lampa.TMDB) {
-        cb(null);
-        return;
-      }
-      var media = isTv ? 'tv' : 'movie';
-      net.silent(
-        Lampa.TMDB.api(media + '/' + tmdbId + '?language=ru&api_key=' + Lampa.TMDB.key()),
-        function (data) {
-          cb(data && data.id ? data : null);
         },
         function () {
           cb(null);
@@ -682,40 +814,34 @@
       'https://api.alloha.tv/?token=' + ALLOHA_TOKEN + '&kp=' + encodeURIComponent(kpId),
       function (resp) {
         var d = resp && resp.data ? resp.data : null;
+
+        // Быстрый одношаговый путь: если в кэше уже есть карточка TMDB (например из Kinopoisk_watchlist), просто дополняем её качеством Alloha
+        if (!forceDeepTmdb && cached && cached.id && !cached.kp_fallback) {
+          persistAndFinish(mergeTmdbCardWithReleaseMeta(cached, raw, d));
+          return;
+        }
+
+        // Одношаговый путь без второго HTTP-запроса к api.themoviedb.org: Alloha уже вернула точный id_tmdb + качество рипа + метаданные
+        if (!forceDeepTmdb && d && d.id_tmdb) {
+          persistAndFinish(buildCardDirectlyFromAlloha(d, raw, cached));
+          return;
+        }
+
         var isTv = d ? Number(d.category) === 2 : Boolean(raw.isSerial);
-        var tmdbId = d && d.id_tmdb ? String(d.id_tmdb) : '';
         var imdbId = d && d.id_imdb ? String(d.id_imdb) : '';
         var searchTitle = (d && (d.original_name || d.name)) || raw.originalTitle || raw.russianTitle;
         var year = (d && d.year) || raw.year;
 
         function finalizeWithTmdb(tmdbHit) {
           if (tmdbHit && tmdbHit.id) {
-            var enriched = mergeTmdbCardWithReleaseMeta(tmdbHit, raw, d);
-            enriched._kp_rel_enriched = true;
-            tmdbMap[kpId] = enriched;
-            scheduleSaveTmdbCache();
-            done(enriched);
+            persistAndFinish(mergeTmdbCardWithReleaseMeta(tmdbHit, raw, d));
           } else {
             raw.releaseQuality = normalizeAllohaQuality(d);
-            if (cached && cached.id && !cached.kp_fallback) {
-              var fromCached = mergeTmdbCardWithReleaseMeta(cached, raw, d);
-              fromCached._kp_rel_enriched = true;
-              tmdbMap[kpId] = fromCached;
-              scheduleSaveTmdbCache();
-              done(fromCached);
-            } else {
-              done(buildFallbackCard(raw));
-            }
+            finishAll(buildFallbackCard(raw));
           }
         }
 
-        if (tmdbId) {
-          fetchTmdbById(isTv, tmdbId, function (byId) {
-            if (byId) finalizeWithTmdb(byId);
-            else if (imdbId) findTmdbByImdb(imdbId, isTv, finalizeWithTmdb);
-            else searchTmdbByTitle(isTv, searchTitle, year, finalizeWithTmdb);
-          });
-        } else if (imdbId) {
+        if (imdbId) {
           findTmdbByImdb(imdbId, isTv, function (byImdb) {
             if (byImdb) finalizeWithTmdb(byImdb);
             else searchTmdbByTitle(isTv, searchTitle, year, finalizeWithTmdb);
@@ -733,55 +859,74 @@
       },
       function () {
         if (cached && cached.id && !cached.kp_fallback) {
-          done(mergeTmdbCardWithReleaseMeta(cached, raw, null));
+          finishAll(mergeTmdbCardWithReleaseMeta(cached, raw, null));
           return;
         }
         searchTmdbByTitle(raw.isSerial, raw.originalTitle || raw.russianTitle, raw.year, function (hit) {
           if (hit && hit.id) {
-            var merged = mergeTmdbCardWithReleaseMeta(hit, raw, null);
-            merged._kp_rel_enriched = true;
-            tmdbMap[kpId] = merged;
-            scheduleSaveTmdbCache();
-            done(merged);
+            persistAndFinish(mergeTmdbCardWithReleaseMeta(hit, raw, null));
           } else {
-            done(buildFallbackCard(raw));
+            finishAll(buildFallbackCard(raw));
           }
         });
       }
     );
   }
 
+  // Полностью нерекурсивный батч-трамплин (глубина стека O(1) даже если 100% карточек возвращаются из кэша синхронно)
   function enrichRawItemsBatch(rawItems, onComplete) {
     if (!Array.isArray(rawItems) || !rawItems.length) {
       onComplete([]);
       return;
     }
 
-    var results = new Array(rawItems.length);
+    var total = rawItems.length;
+    var results = new Array(total);
     var idx = 0;
     var active = 0;
-    var concurrency = 8;
+    var completed = 0;
+    var concurrency = 12;
+    var pumping = false;
+    var doneCalled = false;
 
-    function next() {
-      if (idx >= rawItems.length && active === 0) {
-        onComplete(results);
-        return;
+    function pump() {
+      if (pumping || doneCalled) return;
+      pumping = true;
+
+      while (active < concurrency && idx < total) {
+        var pos = idx++;
+        var item = rawItems[pos];
+        active++;
+
+        (function (slot, rawItem) {
+          resolveSingleReleaseCard(rawItem, 1800, function (card) {
+            results[slot] = card;
+            active--;
+            completed++;
+
+            if (completed >= total && !doneCalled) {
+              doneCalled = true;
+              pumping = false;
+              onComplete(results);
+              return;
+            }
+
+            if (!pumping) {
+              pump();
+            }
+          });
+        })(pos, item);
       }
 
-      while (active < concurrency && idx < rawItems.length) {
-        (function (pos, item) {
-          active++;
-          resolveSingleReleaseCard(item, 2200, function (card) {
-            results[pos] = card;
-            active--;
-            next();
-          });
-        })(idx, rawItems[idx]);
-        idx++;
+      pumping = false;
+
+      if (completed >= total && !doneCalled) {
+        doneCalled = true;
+        onComplete(results);
       }
     }
 
-    next();
+    pump();
   }
 
   // =========================================================================
@@ -1189,38 +1334,68 @@
       }
 
       var needed = uiPage * PAGE_SIZE;
+      var fetchedInThisCall = 0;
+      var stepping = false;
+      var finished = false;
 
       function step() {
-        var matched = collectFilteredCardsFromFeed(feed, qState);
-        var allLoaded = isFeedFullyLoaded(feed);
+        if (stepping || finished) return;
+        stepping = true;
 
-        if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded) {
-          onComplete(formatUiPagePayload(matched, uiPage, feed, qState, allLoaded));
-          return;
-        }
+        while (!finished) {
+          var matched = collectFilteredCardsFromFeed(feed, qState);
+          var allLoaded = isFeedFullyLoaded(feed);
 
-        var nextSrcPage = nextUnloadedSourcePage(feed);
-        if (!nextSrcPage) {
-          onComplete(formatUiPagePayload(matched, uiPage, feed, qState, true));
-          return;
-        }
-
-        loadSourcePageCached(
-          period,
-          month,
-          nextSrcPage,
-          function () {
-            step();
-          },
-          function (err) {
-            if (feed.highestLoaded >= 1) {
-              var partial = collectFilteredCardsFromFeed(feed, qState);
-              onComplete(formatUiPagePayload(partial, uiPage, feed, qState, true));
-            } else if (onError) {
-              onError(err);
-            }
+          if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded || fetchedInThisCall >= MAX_SOURCE_SCAN_PER_STEP) {
+            finished = true;
+            stepping = false;
+            onComplete(formatUiPagePayload(matched, uiPage, feed, qState, allLoaded));
+            return;
           }
-        );
+
+          var nextSrcPage = nextUnloadedSourcePage(feed);
+          if (!nextSrcPage) {
+            finished = true;
+            stepping = false;
+            onComplete(formatUiPagePayload(matched, uiPage, feed, qState, true));
+            return;
+          }
+
+          fetchedInThisCall++;
+          var syncResolved = false;
+          var asyncTriggered = false;
+
+          loadSourcePageCached(
+            period,
+            month,
+            nextSrcPage,
+            function () {
+              if (!asyncTriggered) {
+                syncResolved = true;
+              } else {
+                step();
+              }
+            },
+            function (err) {
+              finished = true;
+              stepping = false;
+              if (feed.highestLoaded >= 1) {
+                var partial = collectFilteredCardsFromFeed(feed, qState);
+                onComplete(formatUiPagePayload(partial, uiPage, feed, qState, true));
+              } else if (onError) {
+                onError(err);
+              }
+            }
+          );
+
+          if (!syncResolved) {
+            asyncTriggered = true;
+            stepping = false;
+            return;
+          }
+        }
+
+        stepping = false;
       }
 
       step();
@@ -1265,31 +1440,36 @@
       Lampa.Loading.stop();
     });
 
-    resolveSingleReleaseCard(raw, 6000, function (resolved) {
-      Lampa.Loading.stop();
-      if (resolved && !resolved.kp_fallback) {
-        if (Lampa.Router && typeof Lampa.Router.call === 'function') {
-          Lampa.Router.call('full', resolved);
+    resolveSingleReleaseCard(
+      raw,
+      6000,
+      function (resolved) {
+        Lampa.Loading.stop();
+        if (resolved && !resolved.kp_fallback) {
+          if (Lampa.Router && typeof Lampa.Router.call === 'function') {
+            Lampa.Router.call('full', resolved);
+          } else {
+            Lampa.Activity.push({
+              url: '',
+              component: 'full',
+              id: resolved.id,
+              method: resolved.name ? 'tv' : 'movie',
+              card: resolved,
+              source: 'tmdb'
+            });
+          }
         } else {
           Lampa.Activity.push({
             url: '',
-            component: 'full',
-            id: resolved.id,
-            method: resolved.name ? 'tv' : 'movie',
-            card: resolved,
-            source: 'tmdb'
+            title: 'Поиск: ' + raw.russianTitle,
+            component: 'search',
+            search: raw.russianTitle,
+            page: 1
           });
         }
-      } else {
-        Lampa.Activity.push({
-          url: '',
-          title: 'Поиск: ' + raw.russianTitle,
-          component: 'search',
-          search: raw.russianTitle,
-          page: 1
-        });
-      }
-    });
+      },
+      true
+    );
   }
 
   function attachFutureDateBadgeIfNeeded(cardHtml, cardData) {

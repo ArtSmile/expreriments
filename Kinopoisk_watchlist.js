@@ -3,7 +3,7 @@
 
   var COMPONENT_ID = 'kinopoisk_watchlist';
   var STYLE_ID = 'kp-wl-filter-bar-style';
-  var PLUGIN_VERSION = '1.2.0';
+  var PLUGIN_VERSION = '1.2.1';
   var PAGE_SIZE = 20;
   var UNLIMITED_PROXY_CAP = 100000;
 
@@ -148,16 +148,17 @@
 
     var css = [
       '.kp-wl-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:0.6em;padding:0.4em 1.5em 1.25em 1.5em;}',
-      '.kp-wl-chip{display:inline-flex;align-items:center;gap:0.48em;padding:0.52em 0.95em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.02em;line-height:1.2;cursor:pointer;user-select:none;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.08);}',
+      '.kp-wl-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;gap:0.48em;max-width:100%;box-sizing:border-box;padding:0.52em 0.95em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.02em;line-height:1.2;cursor:pointer;user-select:none;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.08);}',
       '.kp-wl-chip--sort{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18);}',
       '.kp-wl-chip--active{background:rgba(255,219,77,0.2);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
       '.kp-wl-chip.focus{background:#fff!important;color:#111!important;border-color:#fff!important;transform:scale(1.04);}',
-      '.kp-wl-chip__label{opacity:0.72;}',
+      '.kp-wl-chip__label{opacity:0.72;white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;}',
       '.kp-wl-chip.focus .kp-wl-chip__label,.kp-wl-chip--active .kp-wl-chip__label{opacity:0.9;}',
-      '.kp-wl-chip__val{font-weight:600;}',
-      '.kp-wl-chip__arrow{font-size:0.75em;opacity:0.65;margin-left:0.08em;}',
-      '.kp-wl-sort-ico{width:0.95em;height:0.95em;opacity:0.8;flex-shrink:0;}',
-      '.kp-wl-check{display:inline-flex;align-items:center;justify-content:center;width:1.1em;height:1.1em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);box-sizing:border-box;flex-shrink:0;}',
+      '.kp-wl-chip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.kp-wl-chip__arrow{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:0.72em;height:0.48em;min-width:0.72em;min-height:0.48em;-webkit-flex:0 0 0.72em;flex:0 0 0.72em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.72;margin-left:0.1em;line-height:0;}',
+      '.kp-wl-chip__arrow svg{display:block;width:100%!important;height:100%!important;}',
+      '.kp-wl-sort-ico{display:block;width:0.95em!important;height:0.95em!important;min-width:0.95em;min-height:0.95em;-webkit-flex:0 0 0.95em;flex:0 0 0.95em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.8;}',
+      '.kp-wl-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;min-width:1.1em;min-height:1.1em;-webkit-flex:0 0 1.1em;flex:0 0 1.1em;-webkit-flex-shrink:0;flex-shrink:0;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);box-sizing:border-box;}',
       '.kp-wl-chip--active .kp-wl-check{background:#ffdb4d;border-color:#ffdb4d;}',
       '.kp-wl-chip.focus .kp-wl-check{border-color:#111;}',
       '.kp-wl-chip--active.focus .kp-wl-check{background:#111;border-color:#111;}',
@@ -1313,18 +1314,19 @@
   }
 
   function buildTopFilterBar(onFilterChanged) {
-    var checkSvg = '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    var sortSvg = '<svg class="kp-wl-sort-ico" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var checkSvg = '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var sortSvg = '<svg class="kp-wl-sort-ico" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var arrowHtml = '<span class="kp-wl-chip__arrow"><svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/></svg></span>';
 
     var bar = $(
       '<div class="kp-wl-toolbar">' +
-        '<div class="kp-wl-chip selector" data-flt="type"><span class="kp-wl-chip__label">Тип:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="type"><span class="kp-wl-chip__label">Тип:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
         '<div class="kp-wl-chip selector" data-flt="high_rated"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Высокий рейтинг</span></div>' +
         '<div class="kp-wl-chip selector" data-flt="foreign"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Только зарубежные</span></div>' +
-        '<div class="kp-wl-chip selector" data-flt="country"><span class="kp-wl-chip__label">Страна:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
-        '<div class="kp-wl-chip selector" data-flt="genre"><span class="kp-wl-chip__label">Жанр:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
-        '<div class="kp-wl-chip selector" data-flt="year"><span class="kp-wl-chip__label">Годы:</span><span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
-        '<div class="kp-wl-chip kp-wl-chip--sort selector" data-flt="sort">' + sortSvg + '<span class="kp-wl-chip__val"></span><span class="kp-wl-chip__arrow">▾</span></div>' +
+        '<div class="kp-wl-chip selector" data-flt="country"><span class="kp-wl-chip__label">Страна:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
+        '<div class="kp-wl-chip selector" data-flt="genre"><span class="kp-wl-chip__label">Жанр:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
+        '<div class="kp-wl-chip selector" data-flt="year"><span class="kp-wl-chip__label">Годы:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
+        '<div class="kp-wl-chip kp-wl-chip--sort selector" data-flt="sort">' + sortSvg + '<span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
         '<div class="kp-wl-chip kp-wl-chip--reset selector hide" data-flt="reset"><span class="kp-wl-chip__val">Сбросить</span></div>' +
         '<div class="kp-wl-counter"></div>' +
       '</div>'

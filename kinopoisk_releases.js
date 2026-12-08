@@ -2,7 +2,7 @@
   'use strict';
 
   var PLUGIN_ID = 'kinopoisk_releases';
-  var PLUGIN_VERSION = '2.0.0';
+  var PLUGIN_VERSION = '2.0.1';
   var STYLE_ID = 'kp-digital-releases-styles';
   var PAGE_SIZE = 20;
   var MIN_YEAR = 1997;
@@ -67,13 +67,14 @@
 
     var css = [
       '.kp-rel-toolbar{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;padding:0.4em 1.5em 1.25em 1.5em;}',
-      '.kp-rel-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-right:0.65em;margin-bottom:0.45em;padding:0.52em 1.02em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s ease,color .15s ease,-webkit-transform .15s ease;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.1);}',
+      '.kp-rel-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;max-width:100%;-webkit-box-sizing:border-box;box-sizing:border-box;margin-right:0.65em;margin-bottom:0.45em;padding:0.52em 1.02em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s ease,color .15s ease,-webkit-transform .15s ease;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.1);}',
       '.kp-rel-chip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
       '.kp-rel-chip.focus{background:#fff !important;color:#111 !important;border-color:#fff !important;-webkit-transform:scale(1.04);transform:scale(1.04);}',
-      '.kp-rel-chip__label{opacity:0.72;margin-right:0.38em;}',
+      '.kp-rel-chip__label{opacity:0.72;margin-right:0.38em;white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;}',
       '.kp-rel-chip.focus .kp-rel-chip__label,.kp-rel-chip--active .kp-rel-chip__label{opacity:0.9;}',
-      '.kp-rel-chip__val{font-weight:600;}',
-      '.kp-rel-chip__arrow{font-size:0.75em;opacity:0.65;margin-left:0.42em;}',
+      '.kp-rel-chip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.kp-rel-chip__arrow{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:0.72em;height:0.48em;min-width:0.72em;min-height:0.48em;-webkit-flex:0 0 0.72em;flex:0 0 0.72em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.72;margin-left:0.52em;line-height:0;}',
+      '.kp-rel-chip__arrow svg{display:block;width:100% !important;height:100% !important;}',
       '.kp-rel-status{width:100%;text-align:center;padding:4em 1.5em;opacity:0.78;}',
       '.kp-rel-status__title{font-size:1.45em;margin-bottom:0.4em;}',
       '.kp-rel-status__sub{font-size:1.05em;opacity:0.72;}'
@@ -1404,17 +1405,24 @@
   function buildTopFilterBar(callbacks) {
     injectStyles();
 
+    var arrowHtml =
+      '<span class="kp-rel-chip__arrow">' +
+        '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
+          '<path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/>' +
+        '</svg>' +
+      '</span>';
+
     var html =
       '<div class="kp-rel-toolbar">' +
         '<div class="kp-rel-chip selector" data-kprel="period">' +
           '<span class="kp-rel-chip__label">Период:</span>' +
           '<span class="kp-rel-chip__val"></span>' +
-          '<span class="kp-rel-chip__arrow">▾</span>' +
+          arrowHtml +
         '</div>' +
         '<div class="kp-rel-chip selector" data-kprel="month">' +
           '<span class="kp-rel-chip__label">Месяц:</span>' +
           '<span class="kp-rel-chip__val"></span>' +
-          '<span class="kp-rel-chip__arrow">▾</span>' +
+          arrowHtml +
         '</div>' +
       '</div>';
 

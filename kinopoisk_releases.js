@@ -2,19 +2,21 @@
   'use strict';
 
   var PLUGIN_ID = 'kinopoisk_releases';
-  var PLUGIN_VERSION = '2.0.1';
+  var PLUGIN_VERSION = '2.1.0';
   var STYLE_ID = 'kp-digital-releases-styles';
   var PAGE_SIZE = 20;
   var MIN_YEAR = 1997;
   var MAX_PERSISTENT_CACHE_ENTRIES = 4000;
+  var MAX_SOURCE_SCAN_PER_STEP = 5;
 
   var KP_DIGITAL_URL = 'https://www.kinopoisk.ru/comingsoon/digital/compan/';
   var KP_DIGITAL_AJAX_URL = 'https://www.kinopoisk.ru/handler_digital/get_page/';
   var ALLOHA_TOKEN = '04941a9a3ca3ac16e2b4327347bbc1';
 
-  // Ключи состояния периода в Lampa.Storage
-  var KEY_PERIOD = 'kp_rel_period'; // 'future' или год '1997'..'2027'
-  var KEY_MONTH = 'kp_rel_month';   // '' ('Все месяцы') или '1'..'12'
+  // Ключи состояния фильтров в Lampa.Storage
+  var KEY_PERIOD = 'kp_rel_period';       // 'future' или год '1997'..'2027'
+  var KEY_MONTH = 'kp_rel_month';         // '' ('Все месяцы') или '1'..'12'
+  var KEY_FLT_FOREIGN = 'kp_rel_foreign'; // чекбокс «Только зарубежные»
   var KEY_PROXY_URL = 'kp_rel_proxy_url';
   var KEY_MENU_MIGRATED = 'kp_rel_menu_novinki_migrated_v1';
 
@@ -75,6 +77,13 @@
       '.kp-rel-chip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.kp-rel-chip__arrow{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:0.72em;height:0.48em;min-width:0.72em;min-height:0.48em;-webkit-flex:0 0 0.72em;flex:0 0 0.72em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.72;margin-left:0.52em;line-height:0;}',
       '.kp-rel-chip__arrow svg{display:block;width:100% !important;height:100% !important;}',
+      '.kp-rel-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;min-width:1.1em;min-height:1.1em;-webkit-flex:0 0 1.1em;flex:0 0 1.1em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:0.48em;-webkit-border-radius:0.28em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);-webkit-box-sizing:border-box;box-sizing:border-box;}',
+      '.kp-rel-chip--active .kp-rel-check{background:#ffdb4d;border-color:#ffdb4d;}',
+      '.kp-rel-chip.focus .kp-rel-check{border-color:#111;}',
+      '.kp-rel-chip--active.focus .kp-rel-check{background:#111;border-color:#111;}',
+      '.kp-rel-check svg{display:block;width:0.75em !important;height:0.75em !important;opacity:0;}',
+      '.kp-rel-chip--active .kp-rel-check svg{opacity:1;color:#111;}',
+      '.kp-rel-chip--active.focus .kp-rel-check svg{color:#fff;}',
       '.kp-rel-status{width:100%;text-align:center;padding:4em 1.5em;opacity:0.78;}',
       '.kp-rel-status__title{font-size:1.45em;margin-bottom:0.4em;}',
       '.kp-rel-status__sub{font-size:1.05em;opacity:0.72;}'
@@ -267,8 +276,8 @@
     'release_date', 'first_air_date',
     'poster_path', 'backdrop_path', 'poster', 'img', 'background_image',
     'vote_average', 'vote_count', 'kp_rating', 'imdb_rating',
-    'genre_ids', 'overview', 'original_language', 'origin_country',
-    'release_quality', 'kp_is_serial', '_kp_rel_enriched'
+    'genre_ids', 'overview', 'original_language', 'origin_country', 'production_countries',
+    'kp_country', 'release_quality', 'kp_is_serial', '_kp_rel_enriched'
   ];
 
   function slimCardForPersistentCache(card) {
@@ -301,6 +310,81 @@
         Lampa.Cache.rewriteData('other', IDB_TMDB_CACHE_KEY, tmdbMap).catch(function () {});
       }
     }, 2000);
+  }
+
+  // =========================================================================
+  // Фильтр «Только зарубежные» (по аналогии с Kinopoisk_watchlist.js)
+  // =========================================================================
+
+  var ISO_TO_KP_COUNTRY = {
+    RU: 'россия',
+    SU: 'ссср'
+  };
+
+  function isForeignOnlyEnabled() {
+    var val = Lampa.Storage.get(KEY_FLT_FOREIGN, false);
+    if (val === true || val === 'true' || val === 1 || val === '1') return true;
+    return false;
+  }
+
+  function getCardCountriesLower(card) {
+    var out = [];
+    if (!card) return out;
+
+    if (card.kp_country) {
+      var parts = String(card.kp_country).split(',');
+      for (var i = 0; i < parts.length; i++) {
+        var c = parts[i].trim().toLowerCase();
+        if (c) out.push(c);
+      }
+      if (out.length) return out;
+    }
+
+    if (Array.isArray(card.origin_country)) {
+      for (var j = 0; j < card.origin_country.length; j++) {
+        var code = String(card.origin_country[j] || '').toUpperCase();
+        var mapped = ISO_TO_KP_COUNTRY[code] || code.toLowerCase();
+        if (mapped && out.indexOf(mapped) === -1) out.push(mapped);
+      }
+    }
+
+    if (Array.isArray(card.production_countries)) {
+      for (var k = 0; k < card.production_countries.length; k++) {
+        var pc = card.production_countries[k];
+        var iso = pc && pc.iso_3166_1 ? ISO_TO_KP_COUNTRY[String(pc.iso_3166_1).toUpperCase()] : '';
+        if (iso && out.indexOf(iso) === -1) {
+          out.push(iso);
+        } else if (pc && pc.name) {
+          var nm = String(pc.name).trim().toLowerCase();
+          if (nm && out.indexOf(nm) === -1) out.push(nm);
+        }
+      }
+    }
+
+    if (!out.length && card.original_language === 'ru') {
+      out.push('россия');
+    }
+
+    return out;
+  }
+
+  function isCardRussianOrUssr(card) {
+    var countries = getCardCountriesLower(card);
+    for (var i = 0; i < countries.length; i++) {
+      var c = countries[i];
+      if (
+        c === 'россия' ||
+        c === 'ссср' ||
+        c === 'ru' ||
+        c === 'su' ||
+        c.indexOf('россия') !== -1 ||
+        c.indexOf('russia') !== -1 ||
+        c.indexOf('soviet') !== -1
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // =========================================================================
@@ -439,6 +523,15 @@
       var origSpanMatch = afterName.match(/^\s*<span>([\s\S]*?)<\/span>/i);
       var parsedOrig = parseOriginalTitleAndYear(origSpanMatch ? stripTags(origSpanMatch[1]) : '');
 
+      var countrySpanMatch = block.match(/<span\s+style=["']margin:\s*0["'][^>]*>([\s\S]*?)<\/span>/i);
+      var kpCountry = '';
+      if (countrySpanMatch) {
+        kpCountry = stripTags(countrySpanMatch[1].replace(/<i[\s\S]*$/i, ''))
+          .replace(/\.{2,}\s*$/, '')
+          .replace(/,\s*$/, '')
+          .trim();
+      }
+
       var companyMatch = block.match(/<s\s+class=["']company["'][^>]*>([\s\S]*?)<\/s>/i);
       var company = companyMatch ? stripTags(companyMatch[1]) : '';
 
@@ -461,6 +554,7 @@
         digitalDate: startDate,
         isSerial: isSerial,
         company: company,
+        kpCountry: kpCountry,
         kpRating: kpRating,
         posterUrl: 'https://st.kp.yandex.net/images/film_iphone/iphone360_' + kpId + '.jpg'
       });
@@ -503,7 +597,8 @@
       kp_year: raw.year ? Number(raw.year) : 0,
       kp_is_serial: Boolean(raw.isSerial),
       kp_digital_date: raw.digitalDate || '',
-      kp_company: raw.company || ''
+      kp_company: raw.company || '',
+      kp_country: raw.kpCountry || ''
     };
 
     if (!isFuture && raw.releaseQuality) {
@@ -596,6 +691,12 @@
     card.kp_digital_date = raw.digitalDate || '';
     card.kp_company = raw.company || '';
     card.kp_is_serial = Boolean(raw.isSerial);
+
+    if (allohaMeta && allohaMeta.country) {
+      card.kp_country = String(allohaMeta.country);
+    } else if (raw.kpCountry && !card.kp_country) {
+      card.kp_country = String(raw.kpCountry);
+    }
 
     if (raw.kpRating) {
       card.kp_rating = raw.kpRating;
@@ -762,6 +863,9 @@
             else searchTmdbByTitle(isTv, searchTitle, year, finalizeWithTmdb);
           });
         } else {
+          if (d && d.country && !raw.kpCountry) {
+            raw.kpCountry = String(d.country);
+          }
           searchTmdbByTitle(isTv, searchTitle, year, function (hit) {
             if (hit) finalizeWithTmdb(hit);
             else if (raw.russianTitle && raw.russianTitle !== searchTitle) {
@@ -1161,7 +1265,7 @@
     );
   }
 
-  function collectCardsFromFeed(feed) {
+  function collectCardsFromFeed(feed, foreignOnly) {
     var out = [];
     var seen = {};
     for (var p = 1; p <= feed.highestLoaded; p++) {
@@ -1173,6 +1277,7 @@
         var uid = String(card.kinopoisk_id || card.id || (p + ':' + i));
         if (seen[uid]) continue;
         seen[uid] = true;
+        if (foreignOnly && isCardRussianOrUssr(card)) continue;
         out.push(card);
       }
     }
@@ -1220,7 +1325,8 @@
     var feed = getFeedRecord(period, month);
     if (feed.highestLoaded < 1) return null;
 
-    var matched = collectCardsFromFeed(feed);
+    var foreignOnly = isForeignOnlyEnabled();
+    var matched = collectCardsFromFeed(feed, foreignOnly);
     var allLoaded = isFeedFullyLoaded(feed);
     if (matched.length >= uiPage * PAGE_SIZE || allLoaded) {
       return formatUiPagePayload(matched, uiPage, feed, allLoaded);
@@ -1231,7 +1337,9 @@
   function loadReleasesUiPage(period, month, uiPage, onComplete, onError) {
     loadTmdbPersistentCache(function () {
       var feed = getFeedRecord(period, month);
+      var foreignOnly = isForeignOnlyEnabled();
       var needed = uiPage * PAGE_SIZE;
+      var fetchedInThisCall = 0;
       var stepping = false;
       var finished = false;
 
@@ -1240,10 +1348,10 @@
         stepping = true;
 
         while (!finished) {
-          var matched = collectCardsFromFeed(feed);
+          var matched = collectCardsFromFeed(feed, foreignOnly);
           var allLoaded = isFeedFullyLoaded(feed);
 
-          if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded) {
+          if ((feed.highestLoaded >= 1 && matched.length >= needed) || allLoaded || fetchedInThisCall >= MAX_SOURCE_SCAN_PER_STEP) {
             finished = true;
             stepping = false;
             onComplete(formatUiPagePayload(matched, uiPage, feed, allLoaded));
@@ -1258,6 +1366,7 @@
             return;
           }
 
+          fetchedInThisCall++;
           var syncResolved = false;
           var asyncTriggered = false;
 
@@ -1276,7 +1385,7 @@
               finished = true;
               stepping = false;
               if (feed.highestLoaded >= 1) {
-                var partial = collectCardsFromFeed(feed);
+                var partial = collectCardsFromFeed(feed, foreignOnly);
                 onComplete(formatUiPagePayload(partial, uiPage, feed, true));
               } else if (onError) {
                 onError(err);
@@ -1405,6 +1514,11 @@
   function buildTopFilterBar(callbacks) {
     injectStyles();
 
+    var checkSvg =
+      '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
+        '<path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+
     var arrowHtml =
       '<span class="kp-rel-chip__arrow">' +
         '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
@@ -1424,6 +1538,10 @@
           '<span class="kp-rel-chip__val"></span>' +
           arrowHtml +
         '</div>' +
+        '<div class="kp-rel-chip selector" data-kprel="foreign">' +
+          '<span class="kp-rel-check">' + checkSvg + '</span>' +
+          '<span class="kp-rel-chip__val">Только зарубежные</span>' +
+        '</div>' +
       '</div>';
 
     var bar = $(html);
@@ -1439,6 +1557,8 @@
       var monthChip = bar.find('[data-kprel="month"]');
       monthChip.find('.kp-rel-chip__val').text(getMonthLabel(period, month));
       monthChip.toggleClass('kp-rel-chip--active', Boolean(month));
+
+      bar.find('[data-kprel="foreign"]').toggleClass('kp-rel-chip--active', isForeignOnlyEnabled());
     }
 
     // Фильтр 1: Годы + «Будущие релизы»
@@ -1521,6 +1641,14 @@
           Lampa.Controller.toggle('content');
         }
       });
+    });
+
+    // Фильтр 3: Чекбокс «Только зарубежные» (скрывает релизы производства Россия / СССР)
+    bar.find('[data-kprel="foreign"]').on('hover:enter', function () {
+      var nextVal = !isForeignOnlyEnabled();
+      Lampa.Storage.set(KEY_FLT_FOREIGN, nextVal, true);
+      syncVisualState();
+      callbacks.onPeriodChanged(this);
     });
 
     syncVisualState();

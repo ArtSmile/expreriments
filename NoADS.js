@@ -32,11 +32,10 @@
   // =========================================================================
 
   function injectHideStyles() {
-    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+    if (document.getElementById(STYLE_ID)) return;
 
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.type = 'text/css';
     style.textContent = [
       '.ad-preroll,',
       '.ad-video-block,',
@@ -59,7 +58,7 @@
   // =========================================================================
 
   function patchAdFeedRequests() {
-    if (typeof XMLHttpRequest === 'undefined' || XMLHttpRequest.prototype.__noadsPatched) return;
+    if (XMLHttpRequest.prototype.__noadsPatched) return;
 
     var origOpen = XMLHttpRequest.prototype.open;
     var origSend = XMLHttpRequest.prototype.send;
@@ -340,10 +339,13 @@
     }
   }
 
+  var domGuardStarted = false;
+
   function startDomGuard() {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+    // initPlugin может выполниться дважды (сразу и по bootTimer), второй наблюдатель не нужен
+    if (domGuardStarted || typeof MutationObserver === 'undefined') return;
+    domGuardStarted = true;
     var root = document.body || document.documentElement;
-    if (!root) return;
 
     var existing = root.querySelectorAll('.ad-preroll, .ad-video-block, .ad-countdown');
     for (var i = 0; i < existing.length; i++) {

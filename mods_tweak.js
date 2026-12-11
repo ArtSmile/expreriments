@@ -60,6 +60,38 @@
   // Вспомогательные утилиты
   // =========================================================================
 
+  // Выполняет запись так, чтобы наши же слушатели не запустили встречную синхронизацию
+  function withSyncGuard(fn) {
+    internalSyncGuard = true;
+    try {
+      fn();
+    } finally {
+      internalSyncGuard = false;
+    }
+  }
+
+  // Последняя выбранная серия этой карточки, если выбор был не дольше 30 с назад
+  function getPendingEpisodeFor(card) {
+    if (
+      pendingEpisodeTarget &&
+      card &&
+      String(pendingEpisodeTarget.cardId) === String(card.id) &&
+      Date.now() - pendingEpisodeTarget.ts < 30000
+    ) {
+      return pendingEpisodeTarget;
+    }
+    return null;
+  }
+
+  function rememberPendingEpisode(card, epData) {
+    pendingEpisodeTarget = {
+      cardId: card.id,
+      season: parseInt(epData.season_number, 10) || 1,
+      episode: parseInt(epData.episode_number, 10) || 1,
+      ts: Date.now()
+    };
+  }
+
   function getBoolSetting(key, defaultVal) {
     var val = Lampa.Storage.get(key, defaultVal);
     if (val === true || val === 'true' || val === 1 || val === '1') return true;
@@ -143,28 +175,31 @@
 
   function rememberVoiceName(cardId, voiceName) {
     if (!voiceName || typeof voiceName !== 'string') return;
-    var trimmed = voiceName;
     var store = Lampa.Storage.get(KEY_KNOWN_VOICES, {});
     if (!store || typeof store !== 'object') store = {};
+    // Вызывается на каждое событие плеера/хранилища — пишем в localStorage только при новой озвучке
+    var changed = false;
 
     var globalList = Array.isArray(store._all) ? store._all : [];
-    if (globalList.indexOf(trimmed) === -1) {
-      globalList.push(trimmed);
+    if (globalList.indexOf(voiceName) === -1) {
+      globalList.push(voiceName);
       if (globalList.length > 60) globalList = globalList.slice(-60);
       store._all = globalList;
+      changed = true;
     }
 
     if (cardId) {
       var key = String(cardId);
       var cardVoices = Array.isArray(store[key]) ? store[key] : [];
-      if (cardVoices.indexOf(trimmed) === -1) {
-        cardVoices.push(trimmed);
+      if (cardVoices.indexOf(voiceName) === -1) {
+        cardVoices.push(voiceName);
         if (cardVoices.length > 20) cardVoices = cardVoices.slice(-20);
         store[key] = cardVoices;
+        changed = true;
       }
     }
 
-    Lampa.Storage.set(KEY_KNOWN_VOICES, store, true);
+    if (changed) Lampa.Storage.set(KEY_KNOWN_VOICES, store, true);
   }
 
   function collectCandidateVoicesForCard(card) {
@@ -258,14 +293,14 @@
 
     var linkMeta = Lampa.Timeline.link ? Lampa.Timeline.link(card, s, e) : null;
     var current = Lampa.Timeline.view(hash, linkMeta);
+    var payload;
 
     if (watched) {
       // Если серия уже имеет ненулевой прогресс в Lampa (например, 47% или 95%), не затираем реальный таймкод!
       if (current && Number(current.percent) > 0) {
         // Но если у старой записи не было привязки card/season/episode — аккуратно допишем её
         if (linkMeta && linkMeta.card && !current.card) {
-          internalSyncGuard = true;
-          try {
+          withSyncGuard(function () {
             Lampa.Timeline.update({
               hash: hash,
               percent: current.percent,
@@ -275,62 +310,45 @@
               season: s,
               episode: e
             });
-          } finally {
-            internalSyncGuard = false;
-          }
+          });
         }
         return false;
       }
 
-      var payload = {
+      payload = {
         hash: hash,
         percent: 95,
         time: current && current.duration ? Math.round(current.duration * 0.95) : 0,
         duration: (current && current.duration) || 0
       };
-      if (linkMeta && linkMeta.card) {
-        payload.card = linkMeta.card;
-        payload.season = s;
-        payload.episode = e;
-      }
-
-      internalSyncGuard = true;
-      try {
-        Lampa.Timeline.update(payload);
-      } finally {
-        internalSyncGuard = false;
-      }
-      return true;
     } else {
       if (!current || !Number(current.percent)) return false;
 
-      var clearPayload = {
+      payload = {
         hash: hash,
         percent: 0,
         time: 0,
         duration: 0
       };
-      if (linkMeta && linkMeta.card) {
-        clearPayload.card = linkMeta.card;
-        clearPayload.season = s;
-        clearPayload.episode = e;
-      }
-
-      internalSyncGuard = true;
-      try {
-        Lampa.Timeline.update(clearPayload);
-      } finally {
-        internalSyncGuard = false;
-      }
-      return true;
     }
+
+    if (linkMeta && linkMeta.card) {
+      payload.card = linkMeta.card;
+      payload.season = s;
+      payload.episode = e;
+    }
+
+    withSyncGuard(function () {
+      Lampa.Timeline.update(payload);
+    });
+    return true;
   }
 
   // =========================================================================
   // 1. Синхронизация MODS's -> Lampa (ретроспективная + в реальном времени)
   // =========================================================================
 
-  function isEpisodeMarkedInMods(card, season, episode, viewedMap, voices, origNames) {
+  function isEpisodeMarkedInMods(season, episode, viewedMap, voices, origNames) {
     for (var n = 0; n < origNames.length; n++) {
       var orig = origNames[n];
       for (var v = 0; v < voices.length; v++) {
@@ -359,7 +377,7 @@
         var e = ep.episode_number || ep.number;
         if (!e) continue;
 
-        if (isEpisodeMarkedInMods(card, s, e, viewedMap, voices, origNames)) {
+        if (isEpisodeMarkedInMods(s, e, viewedMap, voices, origNames)) {
           setLampaEpisodeWatched(card, s, e, true);
         }
       }
@@ -395,6 +413,10 @@
     var rows = container.find('.online_modss');
     if (!rows.length) return;
 
+    // Сбор озвучек сканирует весь localStorage — считаем один раз и только если он понадобится
+    var origNames = null;
+    var voices = null;
+
     rows.each(function () {
       var row = $(this);
       var badgeText = row.find('.online_modss__episode-number-season').text() || '';
@@ -410,8 +432,10 @@
         setLampaEpisodeWatched(card, s, e, true);
       } else if (removedHashesMap) {
         // Если только что сняли отметку в MODS's, очищаем её и в Lampa.Timeline
-        var origNames = getCardOriginalNames(card);
-        var voices = collectCandidateVoicesForCard(card);
+        if (!voices) {
+          origNames = getCardOriginalNames(card);
+          voices = collectCandidateVoicesForCard(card);
+        }
         for (var n = 0; n < origNames.length; n++) {
           for (var v = 0; v < voices.length; v++) {
             var h = buildModsBeholdHash(origNames[n], s, e, voices[v]);
@@ -494,12 +518,9 @@
         }
         cardChoice.episodes_view[season] = episode;
         choiceData[card.id] = cardChoice;
-        internalSyncGuard = true;
-        try {
+        withSyncGuard(function () {
           Lampa.Storage.set('online_choice_' + bal, choiceData);
-        } finally {
-          internalSyncGuard = false;
-        }
+        });
       }
     } else {
       var voices = collectCandidateVoicesForCard(card);
@@ -522,13 +543,10 @@
     }
 
     if (changed) {
-      internalSyncGuard = true;
-      try {
+      withSyncGuard(function () {
         Lampa.Storage.set('online_view', viewed);
         lastOnlineViewSnapshot = buildOnlineViewSet();
-      } finally {
-        internalSyncGuard = false;
-      }
+      });
     }
   }
 
@@ -544,12 +562,7 @@
       if (epData.params && typeof epData.params.onEnter === 'function' && !epData.params.__modsTweakWrapped) {
         var origOnEnter = epData.params.onEnter;
         var wrapped = function (item) {
-          pendingEpisodeTarget = {
-            cardId: card.id,
-            season: parseInt(epData.season_number, 10) || 1,
-            episode: parseInt(epData.episode_number, 10) || 1,
-            ts: Date.now()
-          };
+          rememberPendingEpisode(card, epData);
           return origOnEnter.call(this, item);
         };
         wrapped.__modsTweakWrapped = true;
@@ -571,12 +584,7 @@
 
       if ((!epData.params || !epData.params.__modsTweakWrapped) && epInstance.html) {
         $(epInstance.html).on('hover:enter', function () {
-          pendingEpisodeTarget = {
-            cardId: card.id,
-            season: parseInt(epData.season_number, 10) || 1,
-            episode: parseInt(epData.episode_number, 10) || 1,
-            ts: Date.now()
-          };
+          rememberPendingEpisode(card, epData);
         });
       }
     });
@@ -588,13 +596,10 @@
     var seasonNum = 0;
     var episodeNum = 0;
 
-    if (
-      pendingEpisodeTarget &&
-      String(pendingEpisodeTarget.cardId) === String(card.id) &&
-      Date.now() - pendingEpisodeTarget.ts < 30000
-    ) {
-      seasonNum = pendingEpisodeTarget.season || 0;
-      episodeNum = pendingEpisodeTarget.episode || 0;
+    var pending = getPendingEpisodeFor(card);
+    if (pending) {
+      seasonNum = pending.season || 0;
+      episodeNum = pending.episode || 0;
     }
     if (!seasonNum && context && Number.isInteger(context.season)) {
       seasonNum = context.season;
@@ -608,8 +613,11 @@
     // Фиксируем выбранный/дефолтный балансер для этой карточки, чтобы MODS's сразу открыл его
     if (card.id) {
       var lastMap = Lampa.Storage.cache('online_last_balanser', 3000, {});
-      lastMap[card.id] = bal;
-      Lampa.Storage.set('online_last_balanser', lastMap);
+      // Не перезаписываем localStorage, если балансер для карточки не изменился
+      if (lastMap[card.id] !== bal) {
+        lastMap[card.id] = bal;
+        Lampa.Storage.set('online_last_balanser', lastMap);
+      }
 
       // Если известны сезон/серия — выставляем нужный сезон и скролл к выбранной серии в MODS's
       if (seasonNum > 0) {
@@ -652,12 +660,9 @@
         }
 
         choiceStore[card.id] = save;
-        internalSyncGuard = true;
-        try {
+        withSyncGuard(function () {
           Lampa.Storage.set(choiceKey, choiceStore);
-        } finally {
-          internalSyncGuard = false;
-        }
+        });
       }
     }
 
@@ -724,14 +729,10 @@
 
           var seasonNum = 0;
           var episodeNum = 0;
-          if (
-            pendingEpisodeTarget &&
-            card &&
-            String(pendingEpisodeTarget.cardId) === String(card.id) &&
-            Date.now() - pendingEpisodeTarget.ts < 30000
-          ) {
-            seasonNum = pendingEpisodeTarget.season || 0;
-            episodeNum = pendingEpisodeTarget.episode || 0;
+          var pending = getPendingEpisodeFor(card);
+          if (pending) {
+            seasonNum = pending.season || 0;
+            episodeNum = pending.episode || 0;
           } else if (context && Number.isInteger(context.season)) {
             seasonNum = context.season;
           }
@@ -1032,7 +1033,7 @@
 
         var active = Lampa.Activity && Lampa.Activity.active && Lampa.Activity.active();
         var card = (playData.card) || (active && (active.movie || active.card)) || null;
-        if (!card || !isTvCard(card)) return;
+        if (!isTvCard(card)) return;
 
         if (playData.voice_name) {
           rememberVoiceName(card.id, playData.voice_name);

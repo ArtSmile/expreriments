@@ -134,39 +134,98 @@
   var memoryList = [];
   var tmdbMap = {};
   var cacheLoaded = false;
+  var cacheWaiters = null;
   var syncInFlight = false;
   var syncCallbacks = [];
   var enrichRunning = false;
+  // Последний результат фильтрации: onNext вызывается на каждую страницу, а полный проход
+  // с сортировкой 3000+ карточек на ТВ заметен. Сбрасывается при любом изменении memoryList.
+  var filteredCache = null;
   var pollTimer = null;
 
   // =========================================================================
   // Стили верхней панели фильтров и сортировки
   // =========================================================================
 
+  // ---------------------------------------------------------------------------
+  // Filter chips, shared word for word by CinemaScrapper, Kinopoisk watchlist, Kinopoisk releases
+  // and Release quality, so every filter bar looks and behaves the same. The first plugin to load
+  // injects the sheet; bump the version in the id whenever a rule changes.
+  //
+  //   chipSelectHtml(attrs, 'Период')  -> "Период: <value> ▾", fill .fchip__val
+  //   chipToggleHtml(attrs, 'Только зарубежные') -> "☐ Только зарубежные"
+  //   .fchip--active marks a non-default value or an enabled toggle.
+
+  var CHIPS_STYLE_ID = 'lampa-filter-chips-v1';
+
+  var CHIP_ARROW_SVG =
+    '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/></svg>';
+
+  var CHIP_CHECK_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function injectChipStyles() {
+    if (document.getElementById(CHIPS_STYLE_ID)) return;
+    var FLEX_CENTER =
+      'display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;' +
+      '-webkit-box-align:center;-webkit-align-items:center;align-items:center;';
+    var NO_SHRINK = '-webkit-flex-shrink:0;flex-shrink:0;';
+    var css = [
+      '.fchips{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;}',
+      // Margins rather than flex gap: old TV engines do not support gap in flexbox.
+      '.fchip{' + FLEX_CENTER + 'max-width:100%;-webkit-box-sizing:border-box;box-sizing:border-box;margin:0 0.65em 0.6em 0;padding:0.52em 1em;border-radius:2em;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s,color .15s,-webkit-transform .15s;transition:background-color .15s,color .15s,transform .15s;}',
+      '.fchip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
+      '.fchip--reset{background:rgba(255,90,90,0.18);border-color:rgba(255,90,90,0.4);color:#ff9a9a;}',
+      // Declared after the states above with the same specificity, so focus wins without !important.
+      '.fchip.focus{background:#fff;border-color:#fff;color:#111;-webkit-transform:scale(1.04);transform:scale(1.04);}',
+      '.fchip__label{' + NO_SHRINK + 'margin-right:0.38em;white-space:nowrap;opacity:0.72;}',
+      '.fchip--active .fchip__label,.fchip.focus .fchip__label{opacity:0.9;}',
+      '.fchip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.fchip__icon{' + NO_SHRINK + 'display:block;width:0.95em;height:0.95em;margin-right:0.45em;opacity:0.8;}',
+      '.fchip__arrow{' + NO_SHRINK + 'display:block;width:0.72em;height:0.48em;margin-left:0.5em;opacity:0.72;}',
+      '.fchip__arrow svg,.fchip__check svg{display:block;width:100%;height:100%;}',
+      '.fchip__check{' + FLEX_CENTER + NO_SHRINK + '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;margin-right:0.48em;padding:0.05em;-webkit-box-sizing:border-box;box-sizing:border-box;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);}',
+      '.fchip__check svg{opacity:0;}',
+      '.fchip--active .fchip__check{background:#ffdb4d;border-color:#ffdb4d;color:#111;}',
+      '.fchip--active .fchip__check svg{opacity:1;}',
+      '.fchip.focus .fchip__check{border-color:#111;}',
+      '.fchip--active.focus .fchip__check{background:#111;color:#fff;}'
+    ].join('\n');
+    var style = document.createElement('style');
+    style.id = CHIPS_STYLE_ID;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // `attrs` is the raw attribute string for the chip (e.g. 'data-flt="genre"'); `label` is plain text.
+  function chipSelectHtml(attrs, label) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__label">' + label + ':</span>' +
+        '<span class="fchip__val"></span>' +
+        '<span class="fchip__arrow">' + CHIP_ARROW_SVG + '</span>' +
+      '</div>'
+    );
+  }
+
+  function chipToggleHtml(attrs, title) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__check">' + CHIP_CHECK_SVG + '</span>' +
+        '<span class="fchip__val">' + title + '</span>' +
+      '</div>'
+    );
+  }
+
+  // Собственные стили плагина: отступы панели, счётчик и сообщение «ничего не найдено».
+  // Внешний вид самих чипов задаёт общий блок выше (injectChipStyles).
   function injectFilterBarStyles() {
     if (document.getElementById(STYLE_ID)) return;
 
     var css = [
-      '.kp-wl-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:0.6em;padding:0.4em 1.5em 1.25em 1.5em;}',
-      '.kp-wl-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;gap:0.48em;max-width:100%;box-sizing:border-box;padding:0.52em 0.95em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.02em;line-height:1.2;cursor:pointer;user-select:none;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.08);}',
-      '.kp-wl-chip--sort{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18);}',
-      '.kp-wl-chip--active{background:rgba(255,219,77,0.2);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
-      '.kp-wl-chip.focus{background:#fff!important;color:#111!important;border-color:#fff!important;transform:scale(1.04);}',
-      '.kp-wl-chip__label{opacity:0.72;white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;}',
-      '.kp-wl-chip.focus .kp-wl-chip__label,.kp-wl-chip--active .kp-wl-chip__label{opacity:0.9;}',
-      '.kp-wl-chip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.kp-wl-chip__arrow{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:0.72em;height:0.48em;min-width:0.72em;min-height:0.48em;-webkit-flex:0 0 0.72em;flex:0 0 0.72em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.72;margin-left:0.1em;line-height:0;}',
-      '.kp-wl-chip__arrow svg{display:block;width:100%!important;height:100%!important;}',
-      '.kp-wl-sort-ico{display:block;width:0.95em!important;height:0.95em!important;min-width:0.95em;min-height:0.95em;-webkit-flex:0 0 0.95em;flex:0 0 0.95em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.8;}',
-      '.kp-wl-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;min-width:1.1em;min-height:1.1em;-webkit-flex:0 0 1.1em;flex:0 0 1.1em;-webkit-flex-shrink:0;flex-shrink:0;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);box-sizing:border-box;}',
-      '.kp-wl-chip--active .kp-wl-check{background:#ffdb4d;border-color:#ffdb4d;}',
-      '.kp-wl-chip.focus .kp-wl-check{border-color:#111;}',
-      '.kp-wl-chip--active.focus .kp-wl-check{background:#111;border-color:#111;}',
-      '.kp-wl-check svg{width:0.75em;height:0.75em;opacity:0;}',
-      '.kp-wl-chip--active .kp-wl-check svg{opacity:1;color:#111;}',
-      '.kp-wl-chip--active.focus .kp-wl-check svg{color:#fff;}',
-      '.kp-wl-chip--reset{background:rgba(255,90,90,0.18);border-color:rgba(255,90,90,0.4);color:#ff9a9a;}',
-      '.kp-wl-counter{margin-left:auto;font-size:0.98em;opacity:0.6;padding:0.3em 0.4em;white-space:nowrap;}',
+      '.kp-wl-toolbar{padding:0.4em 1.5em 0.65em 1.5em;}',
+      // Нижний отступ как у .fchip, чтобы счётчик стоял на одной линии с чипами
+      '.kp-wl-counter{margin:0 0 0.6em auto;font-size:0.98em;opacity:0.6;padding:0.3em 0.4em;white-space:nowrap;}',
       '.kp-wl-inline-empty{width:100%;text-align:center;padding:4em 1.5em;opacity:0.75;}',
       '.kp-wl-inline-empty__title{font-size:1.5em;margin-bottom:0.4em;}',
       '.kp-wl-inline-empty__sub{font-size:1.05em;opacity:0.7;}'
@@ -174,7 +233,6 @@
 
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.type = 'text/css';
     style.textContent = css;
     document.head.appendChild(style);
   }
@@ -193,10 +251,7 @@
   function getNormalizedSortMode() {
     var raw = String(Lampa.Storage.get(KEY_SORT_MODE, 'kp_order') || 'kp_order');
     if (raw === 'year_desc') return 'release_desc';
-    for (var i = 0; i < SORT_OPTIONS.length; i++) {
-      if (SORT_OPTIONS[i].value === raw) return raw;
-    }
-    return 'kp_order';
+    return findOption(SORT_OPTIONS, raw) ? raw : 'kp_order';
   }
 
   function generateUuid() {
@@ -241,12 +296,22 @@
       return;
     }
 
+    // Загрузка уже идёт (initPlugin и экран зовут почти одновременно) — ждём её, а не читаем IndexedDB повторно
+    if (cacheWaiters) {
+      if (done) cacheWaiters.push(done);
+      return;
+    }
+
     if (Lampa.Cache && Lampa.Cache.getData) {
       var pending = 2;
+      cacheWaiters = done ? [done] : [];
       var finish = function () {
         if (--pending === 0) {
           cacheLoaded = true;
-          if (done) done();
+          filteredCache = null;
+          var cbs = cacheWaiters;
+          cacheWaiters = null;
+          for (var i = 0; i < cbs.length; i++) cbs[i]();
         }
       };
 
@@ -269,6 +334,7 @@
     } else {
       memoryList = Lampa.Storage.get(KEY_FALLBACK_LIST, '[]') || [];
       cacheLoaded = true;
+      filteredCache = null;
       if (done) done();
     }
   }
@@ -408,7 +474,11 @@
           '</div>'
         );
 
+        var authDone = false;
         var finishSuccess = function () {
+          // Ответы опроса и ручной проверки могут прийти почти одновременно
+          if (authDone) return;
+          authDone = true;
           stopPolling();
           Lampa.Modal.close();
           Lampa.Noty.show('Аккаунт Кинопоиска успешно подключён!');
@@ -432,7 +502,13 @@
         });
 
         var intervalMs = Math.max(5, Number(data.interval) || 5) * 1000;
+        // Код устройства живёт expires_in секунд; дальше опрос бесполезен (например, если модалку закрыли не через «Назад»)
+        var codeExpiresAt = Date.now() + (Number(data.expires_in) || 600) * 1000;
         pollTimer = setInterval(function () {
+          if (Date.now() > codeExpiresAt) {
+            stopPolling();
+            return;
+          }
           exchangeOrRefreshToken(data.device_code, false, finishSuccess, null, true);
         }, intervalMs);
       },
@@ -671,6 +747,7 @@
   // =========================================================================
 
   function buildFallbackCard(raw) {
+    var votes = Number(raw.kpVotes || raw.ratingCount) || 0;
     var card = {
       id: Number(raw.kp_id),
       kinopoisk_id: String(raw.kp_id),
@@ -679,9 +756,9 @@
       poster: raw.posterUrl || './img/img_broken.svg',
       img: raw.posterUrl || './img/img_broken.svg',
       vote_average: raw.kpRating ? parseFloat(raw.kpRating) : 0,
-      vote_count: Number(raw.kpVotes || raw.ratingCount) || 0,
+      vote_count: votes,
       kp_rating: raw.kpRating || '',
-      kp_votes: Number(raw.kpVotes || raw.ratingCount) || 0,
+      kp_votes: votes,
       kp_year: raw.year ? Number(raw.year) : 0,
       kp_is_serial: Boolean(raw.isSerial),
       kp_genres: raw.kpGenres || '',
@@ -786,7 +863,6 @@
 
         if (tmdbMap[kpId] && tmdbMap[kpId].id && !tmdbMap[kpId].kp_fallback) {
           var upgraded = mergeTmdbWithKpMeta(tmdbMap[kpId], raw, d || {});
-          upgraded.kp_meta_v2 = true;
           tmdbMap[kpId] = upgraded;
           callback(upgraded);
           return;
@@ -802,7 +878,6 @@
         var finalize = function (tmdbCard) {
           if (tmdbCard && tmdbCard.id) {
             var merged = mergeTmdbWithKpMeta(tmdbCard, raw, d || {});
-            merged.kp_meta_v2 = true;
             tmdbMap[kpId] = merged;
             callback(merged);
           } else {
@@ -854,17 +929,14 @@
     );
   }
 
-  function startBackgroundEnrichment(rawItems, onAllEnriched) {
+  function startBackgroundEnrichment(rawItems) {
     if (enrichRunning) return;
     var queue = rawItems.filter(function (raw) {
       var cached = tmdbMap[String(raw.kp_id)];
       return !cached || cached.kp_fallback || !cached.kp_meta_v2;
     });
 
-    if (!queue.length) {
-      if (onAllEnriched) onAllEnriched();
-      return;
-    }
+    if (!queue.length) return;
 
     // Индекс позиций по kp_id для O(1) обновления без линейного перебора при 3000+ карточках
     var indexByKpId = {};
@@ -886,7 +958,6 @@
         saveTmdbMapCache();
         saveListCache();
         handleUnreleasedBookmarks(memoryList);
-        if (onAllEnriched) onAllEnriched();
         return;
       }
 
@@ -905,6 +976,7 @@
                 }
               }
             }
+            filteredCache = null;
             updatedCount++;
             if (updatedCount % 50 === 0) {
               saveTmdbMapCache();
@@ -959,7 +1031,11 @@
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
       if (card && !card.kp_fallback && isCardUnreleased(card)) {
-        try { Lampa.Favorite.add('wath', card, 100); } catch (e) {}
+        try {
+          // Уже лежит в «Позже» — повторный add лишь пересохраняет закладки (или шлёт запрос в CUB)
+          if (Lampa.Favorite.check && Lampa.Favorite.check(card).wath) continue;
+          Lampa.Favorite.add('wath', card, 100);
+        } catch (e) {}
       }
     }
   }
@@ -1056,14 +1132,14 @@
     return false;
   }
 
-  function getGenreRule(genreVal) {
-    for (var i = 0; i < KP_GENRE_OPTIONS.length; i++) {
-      if (KP_GENRE_OPTIONS[i].value === genreVal) return KP_GENRE_OPTIONS[i];
+  function findOption(options, val) {
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].value === val) return options[i];
     }
     return null;
   }
 
-  function matchCardGenre(card, genreVal, rule) {
+  function matchCardGenre(card, rule) {
     if (!rule) return true;
 
     var textPool = String(card.kp_genres || '').toLowerCase();
@@ -1079,7 +1155,7 @@
       }
     }
 
-    if (genreVal === 'anime') {
+    if (rule.value === 'anime') {
       var hasAnim = Array.isArray(card.genre_ids) && card.genre_ids.indexOf(16) !== -1;
       if (!hasAnim && Array.isArray(card.genres)) {
         for (var a = 0; a < card.genres.length; a++) {
@@ -1135,6 +1211,17 @@
     Lampa.Storage.set(KEY_SORT_MODE, 'kp_order', true);
   }
 
+  // Ключ сортировки считаем один раз на карточку, а не в каждом сравнении (Date.parse, toLowerCase)
+  function getRatingVotesKey(card) {
+    return { r: getCardRating(card), v: getCardVotes(card) };
+  }
+
+  function sortByKey(list, keyFn, cmp) {
+    var decorated = list.map(function (c) { return { c: c, k: keyFn(c) }; });
+    decorated.sort(function (a, b) { return cmp(a.k, b.k); });
+    return decorated.map(function (d) { return d.c; });
+  }
+
   function getFilteredAndSortedCards() {
     var modeUnreleased = Lampa.Storage.get(KEY_UNRELEASED, 'show');
     var hideUnreleased = modeUnreleased === 'hide' || modeUnreleased === 'later';
@@ -1144,7 +1231,7 @@
     var countryFilter = String(Lampa.Storage.get(KEY_FLT_COUNTRY, 'all') || 'all');
     var targetCountryLc = countryFilter !== 'all' ? countryFilter.trim().toLowerCase() : '';
     var genreFilter = String(Lampa.Storage.get(KEY_FLT_GENRE, 'all') || 'all');
-    var genreRule = genreFilter !== 'all' ? getGenreRule(genreFilter) : null;
+    var genreRule = genreFilter !== 'all' ? findOption(KP_GENRE_OPTIONS, genreFilter) : null;
     var yearFilter = String(Lampa.Storage.get(KEY_FLT_YEAR, 'all') || 'all');
     var yearFrom = 0;
     var yearTo = 0;
@@ -1161,6 +1248,10 @@
 
     var sortMode = getNormalizedSortMode();
 
+    var sig = [modeUnreleased, mediaFilter, highRatedOnly, foreignOnly, countryFilter, genreFilter, yearFilter, sortMode].join('|');
+    // Срок жизни ограничен: признак «ещё не вышел» зависит от текущей даты
+    if (filteredCache && filteredCache.sig === sig && Date.now() - filteredCache.ts < 60000) return filteredCache.list;
+
     var list = memoryList.filter(function (card) {
       if (!card) return false;
       if (hideUnreleased && isCardUnreleased(card)) return false;
@@ -1173,7 +1264,7 @@
       if (highRatedOnly && getCardRating(card) < 7.0) return false;
       if (foreignOnly && isCardRussianOrUssr(card)) return false;
       if (targetCountryLc && !matchCardCountry(card, targetCountryLc)) return false;
-      if (genreRule && !matchCardGenre(card, genreFilter, genreRule)) return false;
+      if (genreRule && !matchCardGenre(card, genreRule)) return false;
 
       if (yearFrom > 0) {
         var y = getCardYear(card);
@@ -1184,30 +1275,29 @@
     });
 
     if (sortMode === 'rating_desc') {
-      list = list.slice().sort(function (a, b) {
-        var diff = getCardRating(b) - getCardRating(a);
-        return diff !== 0 ? diff : (getCardVotes(b) - getCardVotes(a));
+      list = sortByKey(list, getRatingVotesKey, function (a, b) {
+        var diff = b.r - a.r;
+        return diff !== 0 ? diff : (b.v - a.v);
       });
     } else if (sortMode === 'release_desc') {
-      list = list.slice().sort(function (a, b) {
-        return getCardReleaseTimestamp(b) - getCardReleaseTimestamp(a);
+      list = sortByKey(list, getCardReleaseTimestamp, function (a, b) {
+        return b - a;
       });
     } else if (sortMode === 'title_asc') {
-      list = list.slice().sort(function (a, b) {
-        var ta = getCardSortTitle(a);
-        var tb = getCardSortTitle(b);
+      list = sortByKey(list, getCardSortTitle, function (ta, tb) {
         if (!ta && !tb) return 0;
         if (!ta) return 1;
         if (!tb) return -1;
         return ta.localeCompare(tb, 'ru');
       });
     } else if (sortMode === 'votes_desc') {
-      list = list.slice().sort(function (a, b) {
-        var diff = getCardVotes(b) - getCardVotes(a);
-        return diff !== 0 ? diff : (getCardRating(b) - getCardRating(a));
+      list = sortByKey(list, getRatingVotesKey, function (a, b) {
+        var diff = b.v - a.v;
+        return diff !== 0 ? diff : (b.r - a.r);
       });
     }
 
+    filteredCache = { sig: sig, ts: Date.now(), list: list };
     return list;
   }
 
@@ -1237,6 +1327,7 @@
               ? mergeTmdbWithKpMeta(cached, raw, null)
               : buildFallbackCard(raw);
           });
+          filteredCache = null;
 
           Lampa.Storage.set(KEY_LAST_SYNC, Date.now(), true);
           saveListCache();
@@ -1307,27 +1398,23 @@
   }
 
   function findOptionTitle(options, val, fallback) {
-    for (var i = 0; i < options.length; i++) {
-      if (options[i].value === val) return options[i].title;
-    }
-    return fallback;
+    var opt = findOption(options, val);
+    return opt ? opt.title : fallback;
   }
 
   function buildTopFilterBar(onFilterChanged) {
-    var checkSvg = '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    var sortSvg = '<svg class="kp-wl-sort-ico" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    var arrowHtml = '<span class="kp-wl-chip__arrow"><svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/></svg></span>';
+    var sortSvg = '<svg class="fchip__icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     var bar = $(
-      '<div class="kp-wl-toolbar">' +
-        '<div class="kp-wl-chip selector" data-flt="type"><span class="kp-wl-chip__label">Тип:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="high_rated"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Высокий рейтинг</span></div>' +
-        '<div class="kp-wl-chip selector" data-flt="foreign"><span class="kp-wl-check">' + checkSvg + '</span><span class="kp-wl-chip__val">Только зарубежные</span></div>' +
-        '<div class="kp-wl-chip selector" data-flt="country"><span class="kp-wl-chip__label">Страна:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="genre"><span class="kp-wl-chip__label">Жанр:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
-        '<div class="kp-wl-chip selector" data-flt="year"><span class="kp-wl-chip__label">Годы:</span><span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
-        '<div class="kp-wl-chip kp-wl-chip--sort selector" data-flt="sort">' + sortSvg + '<span class="kp-wl-chip__val"></span>' + arrowHtml + '</div>' +
-        '<div class="kp-wl-chip kp-wl-chip--reset selector hide" data-flt="reset"><span class="kp-wl-chip__val">Сбросить</span></div>' +
+      '<div class="fchips kp-wl-toolbar">' +
+        chipSelectHtml('data-flt="type"', 'Тип') +
+        chipToggleHtml('data-flt="high_rated"', 'Высокий рейтинг') +
+        chipToggleHtml('data-flt="foreign"', 'Только зарубежные') +
+        chipSelectHtml('data-flt="country"', 'Страна') +
+        chipSelectHtml('data-flt="genre"', 'Жанр') +
+        chipSelectHtml('data-flt="year"', 'Годы') +
+        '<div class="fchip selector" data-flt="sort">' + sortSvg + '<span class="fchip__val"></span><span class="fchip__arrow">' + CHIP_ARROW_SVG + '</span></div>' +
+        '<div class="fchip fchip--reset selector hide" data-flt="reset"><span class="fchip__val">Сбросить</span></div>' +
         '<div class="kp-wl-counter"></div>' +
       '</div>'
     );
@@ -1340,18 +1427,27 @@
       { id: 'sort', dialogTitle: 'Сортировка списка', key: KEY_SORT_MODE, def: 'kp_order', fallback: 'По порядку', options: SORT_OPTIONS, isSort: true }
     ];
 
+    // Элементы ищем один раз, а не при каждом обновлении панели
+    for (var n = 0; n < selectDescriptors.length; n++) {
+      selectDescriptors[n].chip = bar.find('[data-flt="' + selectDescriptors[n].id + '"]');
+      selectDescriptors[n].valEl = selectDescriptors[n].chip.find('.fchip__val');
+    }
+    var highRatedChip = bar.find('[data-flt="high_rated"]');
+    var foreignChip = bar.find('[data-flt="foreign"]');
+    var resetChip = bar.find('[data-flt="reset"]');
+    var counterEl = bar.find('.kp-wl-counter');
+
     function syncVisualState(filteredCount, totalCount) {
       for (var i = 0; i < selectDescriptors.length; i++) {
         var d = selectDescriptors[i];
         var val = d.isSort ? getNormalizedSortMode() : String(Lampa.Storage.get(d.key, d.def) || d.def);
-        var chip = bar.find('[data-flt="' + d.id + '"]');
-        chip.find('.kp-wl-chip__val').text(findOptionTitle(d.options, val, d.fallback));
-        chip.toggleClass('kp-wl-chip--active', val !== d.def);
+        d.valEl.text(findOptionTitle(d.options, val, d.fallback));
+        d.chip.toggleClass('fchip--active', val !== d.def);
       }
 
-      bar.find('[data-flt="high_rated"]').toggleClass('kp-wl-chip--active', getBoolStorage(KEY_FLT_HIGH_RATED, false));
-      bar.find('[data-flt="foreign"]').toggleClass('kp-wl-chip--active', getBoolStorage(KEY_FLT_FOREIGN, false));
-      bar.find('[data-flt="reset"]').toggleClass('hide', !hasAnyActiveTopFilter());
+      highRatedChip.toggleClass('fchip--active', getBoolStorage(KEY_FLT_HIGH_RATED, false));
+      foreignChip.toggleClass('fchip--active', getBoolStorage(KEY_FLT_FOREIGN, false));
+      resetChip.toggleClass('hide', !hasAnyActiveTopFilter());
 
       var counterText = '';
       if (typeof filteredCount === 'number' && typeof totalCount === 'number' && totalCount > 0) {
@@ -1359,7 +1455,7 @@
           ? ('Всего: ' + totalCount)
           : ('Найдено: ' + filteredCount + ' из ' + totalCount);
       }
-      bar.find('.kp-wl-counter').text(counterText);
+      counterEl.text(counterText);
     }
 
     function openSelectDialog(desc, triggerEl) {
@@ -1384,24 +1480,24 @@
     }
 
     selectDescriptors.forEach(function (desc) {
-      bar.find('[data-flt="' + desc.id + '"]').on('hover:enter', function () {
+      desc.chip.on('hover:enter', function () {
         openSelectDialog(desc, this);
       });
     });
 
-    bar.find('[data-flt="high_rated"]').on('hover:enter', function () {
+    highRatedChip.on('hover:enter', function () {
       Lampa.Storage.set(KEY_FLT_HIGH_RATED, !getBoolStorage(KEY_FLT_HIGH_RATED, false), true);
       onFilterChanged(this);
     });
 
-    bar.find('[data-flt="foreign"]').on('hover:enter', function () {
+    foreignChip.on('hover:enter', function () {
       Lampa.Storage.set(KEY_FLT_FOREIGN, !getBoolStorage(KEY_FLT_FOREIGN, false), true);
       onFilterChanged(this);
     });
 
-    bar.find('[data-flt="reset"]').on('hover:enter', function () {
+    resetChip.on('hover:enter', function () {
       resetAllTopFilters();
-      onFilterChanged(bar.find('[data-flt="type"]')[0]);
+      onFilterChanged(selectDescriptors[0].chip[0]);
     });
 
     return { el: bar, updateState: syncVisualState };
@@ -1506,7 +1602,8 @@
 
           filterBarObj = buildTopFilterBar(onFilterAction);
 
-          filterBarObj.el.find('.selector').on('hover:hover hover:touch', function () {
+          var chips = filterBarObj.el.find('.selector');
+          chips.on('hover:hover hover:touch', function () {
             lastFocusedChip = this;
             if (!inFilterBar && Lampa.Controller.enabled().name === 'content') {
               inFilterBar = true;
@@ -1514,7 +1611,7 @@
               if (window.Navigator && Navigator.focused) Navigator.focused(this);
             }
           });
-          filterBarObj.el.find('.selector').on('hover:focus', function () {
+          chips.on('hover:focus', function () {
             lastFocusedChip = this;
           });
 
@@ -1781,6 +1878,7 @@
                 Lampa.Storage.set(KEY_EMAIL, '', true);
                 Lampa.Storage.set(KEY_KP_USER_ID, '', true);
                 memoryList = [];
+                filteredCache = null;
                 saveListCache();
                 Lampa.Noty.show('Вы вышли из аккаунта Кинопоиска');
               }
@@ -1920,6 +2018,7 @@
       onChange: function () {
         memoryList = [];
         tmdbMap = {};
+        filteredCache = null;
         Lampa.Storage.set(KEY_LAST_SYNC, 0, true);
         Lampa.Storage.set(KEY_FALLBACK_LIST, [], true);
         saveListCache();
@@ -1945,6 +2044,7 @@
       component: COMPONENT_ID
     };
 
+    injectChipStyles();
     injectFilterBarStyles();
     migrateLegacyTokenIfPresent();
     loadPersistentCache();

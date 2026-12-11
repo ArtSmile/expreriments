@@ -65,25 +65,12 @@
   // =========================================================================
 
   function injectStyles() {
-    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+    // Общий лист фильтр-чипов (.fchip*) вставляется один раз на все плагины
+    injectChipStyles();
+    if (document.getElementById(STYLE_ID)) return;
 
     var css = [
-      '.kp-rel-toolbar{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;padding:0.4em 1.5em 1.25em 1.5em;}',
-      '.kp-rel-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;max-width:100%;-webkit-box-sizing:border-box;box-sizing:border-box;margin-right:0.65em;margin-bottom:0.45em;padding:0.52em 1.02em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s ease,color .15s ease,-webkit-transform .15s ease;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.1);}',
-      '.kp-rel-chip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
-      '.kp-rel-chip.focus{background:#fff !important;color:#111 !important;border-color:#fff !important;-webkit-transform:scale(1.04);transform:scale(1.04);}',
-      '.kp-rel-chip__label{opacity:0.72;margin-right:0.38em;white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;}',
-      '.kp-rel-chip.focus .kp-rel-chip__label,.kp-rel-chip--active .kp-rel-chip__label{opacity:0.9;}',
-      '.kp-rel-chip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.kp-rel-chip__arrow{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:0.72em;height:0.48em;min-width:0.72em;min-height:0.48em;-webkit-flex:0 0 0.72em;flex:0 0 0.72em;-webkit-flex-shrink:0;flex-shrink:0;opacity:0.72;margin-left:0.52em;line-height:0;}',
-      '.kp-rel-chip__arrow svg{display:block;width:100% !important;height:100% !important;}',
-      '.kp-rel-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;min-width:1.1em;min-height:1.1em;-webkit-flex:0 0 1.1em;flex:0 0 1.1em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:0.48em;-webkit-border-radius:0.28em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);-webkit-box-sizing:border-box;box-sizing:border-box;}',
-      '.kp-rel-chip--active .kp-rel-check{background:#ffdb4d;border-color:#ffdb4d;}',
-      '.kp-rel-chip.focus .kp-rel-check{border-color:#111;}',
-      '.kp-rel-chip--active.focus .kp-rel-check{background:#111;border-color:#111;}',
-      '.kp-rel-check svg{display:block;width:0.75em !important;height:0.75em !important;opacity:0;}',
-      '.kp-rel-chip--active .kp-rel-check svg{opacity:1;color:#111;}',
-      '.kp-rel-chip--active.focus .kp-rel-check svg{color:#fff;}',
+      '.kp-rel-toolbar{padding:0.4em 1.5em 1.25em 1.5em;}',
       '.kp-rel-status{width:100%;text-align:center;padding:4em 1.5em;opacity:0.78;}',
       '.kp-rel-status__title{font-size:1.45em;margin-bottom:0.4em;}',
       '.kp-rel-status__sub{font-size:1.05em;opacity:0.72;}'
@@ -91,9 +78,78 @@
 
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.type = 'text/css';
     style.textContent = css;
-    (document.head || document.body || document.documentElement).appendChild(style);
+    document.head.appendChild(style);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Filter chips, shared word for word by CinemaScrapper, Kinopoisk watchlist, Kinopoisk releases
+  // and Release quality, so every filter bar looks and behaves the same. The first plugin to load
+  // injects the sheet; bump the version in the id whenever a rule changes.
+  //
+  //   chipSelectHtml(attrs, 'Период')  -> "Период: <value> ▾", fill .fchip__val
+  //   chipToggleHtml(attrs, 'Только зарубежные') -> "☐ Только зарубежные"
+  //   .fchip--active marks a non-default value or an enabled toggle.
+
+  var CHIPS_STYLE_ID = 'lampa-filter-chips-v1';
+
+  var CHIP_ARROW_SVG =
+    '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/></svg>';
+
+  var CHIP_CHECK_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function injectChipStyles() {
+    if (document.getElementById(CHIPS_STYLE_ID)) return;
+    var FLEX_CENTER =
+      'display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;' +
+      '-webkit-box-align:center;-webkit-align-items:center;align-items:center;';
+    var NO_SHRINK = '-webkit-flex-shrink:0;flex-shrink:0;';
+    var css = [
+      '.fchips{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;}',
+      // Margins rather than flex gap: old TV engines do not support gap in flexbox.
+      '.fchip{' + FLEX_CENTER + 'max-width:100%;-webkit-box-sizing:border-box;box-sizing:border-box;margin:0 0.65em 0.6em 0;padding:0.52em 1em;border-radius:2em;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s,color .15s,-webkit-transform .15s;transition:background-color .15s,color .15s,transform .15s;}',
+      '.fchip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
+      '.fchip--reset{background:rgba(255,90,90,0.18);border-color:rgba(255,90,90,0.4);color:#ff9a9a;}',
+      // Declared after the states above with the same specificity, so focus wins without !important.
+      '.fchip.focus{background:#fff;border-color:#fff;color:#111;-webkit-transform:scale(1.04);transform:scale(1.04);}',
+      '.fchip__label{' + NO_SHRINK + 'margin-right:0.38em;white-space:nowrap;opacity:0.72;}',
+      '.fchip--active .fchip__label,.fchip.focus .fchip__label{opacity:0.9;}',
+      '.fchip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.fchip__icon{' + NO_SHRINK + 'display:block;width:0.95em;height:0.95em;margin-right:0.45em;opacity:0.8;}',
+      '.fchip__arrow{' + NO_SHRINK + 'display:block;width:0.72em;height:0.48em;margin-left:0.5em;opacity:0.72;}',
+      '.fchip__arrow svg,.fchip__check svg{display:block;width:100%;height:100%;}',
+      '.fchip__check{' + FLEX_CENTER + NO_SHRINK + '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;margin-right:0.48em;padding:0.05em;-webkit-box-sizing:border-box;box-sizing:border-box;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);}',
+      '.fchip__check svg{opacity:0;}',
+      '.fchip--active .fchip__check{background:#ffdb4d;border-color:#ffdb4d;color:#111;}',
+      '.fchip--active .fchip__check svg{opacity:1;}',
+      '.fchip.focus .fchip__check{border-color:#111;}',
+      '.fchip--active.focus .fchip__check{background:#111;color:#fff;}'
+    ].join('\n');
+    var style = document.createElement('style');
+    style.id = CHIPS_STYLE_ID;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // `attrs` is the raw attribute string for the chip (e.g. 'data-flt="genre"'); `label` is plain text.
+  function chipSelectHtml(attrs, label) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__label">' + label + ':</span>' +
+        '<span class="fchip__val"></span>' +
+        '<span class="fchip__arrow">' + CHIP_ARROW_SVG + '</span>' +
+      '</div>'
+    );
+  }
+
+  function chipToggleHtml(attrs, title) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__check">' + CHIP_CHECK_SVG + '</span>' +
+        '<span class="fchip__val">' + title + '</span>' +
+      '</div>'
+    );
   }
 
   // =========================================================================
@@ -373,7 +429,6 @@
     for (var i = 0; i < countries.length; i++) {
       var c = countries[i];
       if (
-        c === 'россия' ||
         c === 'ссср' ||
         c === 'ru' ||
         c === 'su' ||
@@ -953,7 +1008,6 @@
   // =========================================================================
 
   function isLocalhostServer() {
-    if (typeof location === 'undefined') return false;
     var h = String(location.hostname || '').toLowerCase();
     return h === 'localhost' || h === '127.0.0.1';
   }
@@ -1156,14 +1210,12 @@
       runNative(
         firstPageUrl,
         function (html) {
-          if (typeof html === 'string' && html.indexOf('premier_item') !== -1) {
+          var hasItems = typeof html === 'string' && html.indexOf('premier_item') !== -1;
+          // Страница без релизов, но с фильтрами (yearSelect) — тоже валидный ответ Кинопоиска
+          if (hasItems || (typeof html === 'string' && html.indexOf('yearSelect') !== -1)) {
             feed.mode = 'direct';
             feed.directSession = parseDirectSessionFromHtml(html, period, month);
-            handleParsedHtml(html, feed.directSession.maxPages);
-          } else if (typeof html === 'string' && html.indexOf('yearSelect') !== -1) {
-            feed.mode = 'direct';
-            feed.directSession = parseDirectSessionFromHtml(html, period, month);
-            handleParsedHtml(html, 1);
+            handleParsedHtml(html, hasItems ? feed.directSession.maxPages : 1);
           } else {
             feed.mode = 'tmdb_fallback';
             fetchTmdbDigitalFallbackPage(period, month, pageNum, onDone, onErr);
@@ -1411,21 +1463,26 @@
   // Открытие карточки и верхняя панель фильтров
   // =========================================================================
 
+  // Открытие полной карточки TMDB; Activity.push — для сборок Lampa без Router
+  function openFullCard(card) {
+    if (Lampa.Router && typeof Lampa.Router.call === 'function') {
+      Lampa.Router.call('full', card);
+    } else {
+      Lampa.Activity.push({
+        url: card.url || '',
+        component: 'full',
+        id: card.id,
+        method: card.name ? 'tv' : 'movie',
+        card: card,
+        source: card.source || 'tmdb'
+      });
+    }
+  }
+
   function openReleaseCard(cardData) {
     if (!cardData) return;
     if (!cardData.kp_fallback) {
-      if (Lampa.Router && typeof Lampa.Router.call === 'function') {
-        Lampa.Router.call('full', cardData);
-      } else {
-        Lampa.Activity.push({
-          url: cardData.url,
-          component: 'full',
-          id: cardData.id,
-          method: cardData.name ? 'tv' : 'movie',
-          card: cardData,
-          source: cardData.source || 'tmdb'
-        });
-      }
+      openFullCard(cardData);
       return;
     }
 
@@ -1451,18 +1508,7 @@
       function (resolved) {
         Lampa.Loading.stop();
         if (resolved && !resolved.kp_fallback) {
-          if (Lampa.Router && typeof Lampa.Router.call === 'function') {
-            Lampa.Router.call('full', resolved);
-          } else {
-            Lampa.Activity.push({
-              url: '',
-              component: 'full',
-              id: resolved.id,
-              method: resolved.name ? 'tv' : 'movie',
-              card: resolved,
-              source: 'tmdb'
-            });
-          }
+          openFullCard(resolved);
         } else {
           Lampa.Activity.push({
             url: '',
@@ -1512,57 +1558,36 @@
   }
 
   function buildTopFilterBar(callbacks) {
-    injectStyles();
+    var bar = $(
+      '<div class="kp-rel-toolbar fchips">' +
+        chipSelectHtml('data-kprel="period"', 'Период') +
+        chipSelectHtml('data-kprel="month"', 'Месяц') +
+        chipToggleHtml('data-kprel="foreign"', 'Только зарубежные') +
+      '</div>'
+    );
 
-    var checkSvg =
-      '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
-        '<path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
-      '</svg>';
-
-    var arrowHtml =
-      '<span class="kp-rel-chip__arrow">' +
-        '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
-          '<path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/>' +
-        '</svg>' +
-      '</span>';
-
-    var html =
-      '<div class="kp-rel-toolbar">' +
-        '<div class="kp-rel-chip selector" data-kprel="period">' +
-          '<span class="kp-rel-chip__label">Период:</span>' +
-          '<span class="kp-rel-chip__val"></span>' +
-          arrowHtml +
-        '</div>' +
-        '<div class="kp-rel-chip selector" data-kprel="month">' +
-          '<span class="kp-rel-chip__label">Месяц:</span>' +
-          '<span class="kp-rel-chip__val"></span>' +
-          arrowHtml +
-        '</div>' +
-        '<div class="kp-rel-chip selector" data-kprel="foreign">' +
-          '<span class="kp-rel-check">' + checkSvg + '</span>' +
-          '<span class="kp-rel-chip__val">Только зарубежные</span>' +
-        '</div>' +
-      '</div>';
-
-    var bar = $(html);
+    // Чипы ищем один раз, а не при каждой синхронизации
+    var periodChip = bar.find('[data-kprel="period"]');
+    var monthChip = bar.find('[data-kprel="month"]');
+    var foreignChip = bar.find('[data-kprel="foreign"]');
+    var periodVal = periodChip.find('.fchip__val');
+    var monthVal = monthChip.find('.fchip__val');
 
     function syncVisualState() {
       var period = getSelectedPeriod();
       var month = getSelectedMonth();
 
-      var periodChip = bar.find('[data-kprel="period"]');
-      periodChip.find('.kp-rel-chip__val').text(getPeriodLabel(period));
-      periodChip.toggleClass('kp-rel-chip--active', period !== 'future');
+      periodVal.text(getPeriodLabel(period));
+      periodChip.toggleClass('fchip--active', period !== 'future');
 
-      var monthChip = bar.find('[data-kprel="month"]');
-      monthChip.find('.kp-rel-chip__val').text(getMonthLabel(period, month));
-      monthChip.toggleClass('kp-rel-chip--active', Boolean(month));
+      monthVal.text(getMonthLabel(period, month));
+      monthChip.toggleClass('fchip--active', Boolean(month));
 
-      bar.find('[data-kprel="foreign"]').toggleClass('kp-rel-chip--active', isForeignOnlyEnabled());
+      foreignChip.toggleClass('fchip--active', isForeignOnlyEnabled());
     }
 
     // Фильтр 1: Годы + «Будущие релизы»
-    bar.find('[data-kprel="period"]').on('hover:enter', function () {
+    periodChip.on('hover:enter', function () {
       var triggerEl = this;
       if (callbacks.onBeforeDialog) callbacks.onBeforeDialog(triggerEl);
 
@@ -1597,7 +1622,7 @@
     });
 
     // Фильтр 2: Месяцы (зависит от Фильтра 1 один в один как на kinopoisk.ru/comingsoon/digital/compan/)
-    bar.find('[data-kprel="month"]').on('hover:enter', function () {
+    monthChip.on('hover:enter', function () {
       var triggerEl = this;
       if (callbacks.onBeforeDialog) callbacks.onBeforeDialog(triggerEl);
 
@@ -1644,7 +1669,7 @@
     });
 
     // Фильтр 3: Чекбокс «Только зарубежные» (скрывает релизы производства Россия / СССР)
-    bar.find('[data-kprel="foreign"]').on('hover:enter', function () {
+    foreignChip.on('hover:enter', function () {
       var nextVal = !isForeignOnlyEnabled();
       Lampa.Storage.set(KEY_FLT_FOREIGN, nextVal, true);
       syncVisualState();
@@ -1653,10 +1678,7 @@
 
     syncVisualState();
 
-    return {
-      el: bar,
-      updateState: syncVisualState
-    };
+    return { el: bar };
   }
 
   // =========================================================================
@@ -1724,12 +1746,9 @@
         );
       }
 
+      // Вызывается только после clearGridItems(), который уже очистил body, а чипы синхронизирует сам бар
       function applyPayloadToGrid(data, keepChipEl) {
-        if (!comp || comp.destroyed) return;
-        if (filterBarObj) filterBarObj.updateState();
-
-        var bodyJq = $(comp.body);
-        bodyJq.empty();
+        if (comp.destroyed) return;
 
         if (data && Array.isArray(data.results) && data.results.length > 0) {
           comp.total_pages = data.total_pages || 1;
@@ -1740,7 +1759,7 @@
         } else {
           comp.total_pages = 1;
           comp.emit('scroll');
-          renderEmptyStateForCurrentFilters(bodyJq);
+          renderEmptyStateForCurrentFilters($(comp.body));
         }
 
         if (keepChipEl) {
@@ -1816,7 +1835,9 @@
             }
           });
 
-          filterBarObj.el.find('.selector').on('hover:hover hover:touch', function () {
+          var chipEls = filterBarObj.el.find('.selector');
+
+          chipEls.on('hover:hover hover:touch', function () {
             lastFocusedChip = this;
             if (!inFilterBar && Lampa.Controller.enabled().name === 'content') {
               inFilterBar = true;
@@ -1825,7 +1846,7 @@
             }
           });
 
-          filterBarObj.el.find('.selector').on('hover:focus', function () {
+          chipEls.on('hover:focus', function () {
             lastFocusedChip = this;
           });
 
@@ -1841,7 +1862,6 @@
             function (data) {
               if (seq !== requestSeq || _this.destroyed) return;
               isReady = true;
-              if (filterBarObj) filterBarObj.updateState();
 
               if (data && Array.isArray(data.results) && data.results.length > 0) {
                 inFilterBar = false;
@@ -2050,8 +2070,6 @@
   }
 
   function setupMenuSections(menuRoot) {
-    if (typeof $ === 'undefined') return;
-
     var menuList = menuRoot
       ? $(menuRoot).find('.menu__list').eq(0)
       : $('.menu .menu__list').eq(0);

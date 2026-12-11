@@ -15,10 +15,75 @@
     { id: 'ts', title: 'TS', storageKey: 'rq_filter_ts' }
   ];
 
-  var CHECK_SVG =
-    '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-      '<path d="M3.2 8.3L6.5 11.6L12.8 4.6" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '</svg>';
+  // ---------------------------------------------------------------------------
+  // Filter chips, shared word for word by CinemaScrapper, Kinopoisk watchlist, Kinopoisk releases
+  // and Release quality, so every filter bar looks and behaves the same. The first plugin to load
+  // injects the sheet; bump the version in the id whenever a rule changes.
+  //
+  //   chipSelectHtml(attrs, 'Период')  -> "Период: <value> ▾", fill .fchip__val
+  //   chipToggleHtml(attrs, 'Только зарубежные') -> "☐ Только зарубежные"
+  //   .fchip--active marks a non-default value or an enabled toggle.
+
+  var CHIPS_STYLE_ID = 'lampa-filter-chips-v1';
+
+  var CHIP_ARROW_SVG =
+    '<svg viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1.6 1.5C1.15 1.5 0.9 2.02 1.2 2.36L5.6 7.16C5.81 7.39 6.19 7.39 6.4 7.16L10.8 2.36C11.1 2.02 10.85 1.5 10.4 1.5H1.6Z" fill="currentColor"/></svg>';
+
+  var CHIP_CHECK_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5L6.5 12L13.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function injectChipStyles() {
+    if (document.getElementById(CHIPS_STYLE_ID)) return;
+    var FLEX_CENTER =
+      'display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;' +
+      '-webkit-box-align:center;-webkit-align-items:center;align-items:center;';
+    var NO_SHRINK = '-webkit-flex-shrink:0;flex-shrink:0;';
+    var css = [
+      '.fchips{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;}',
+      // Margins rather than flex gap: old TV engines do not support gap in flexbox.
+      '.fchip{' + FLEX_CENTER + 'max-width:100%;-webkit-box-sizing:border-box;box-sizing:border-box;margin:0 0.65em 0.6em 0;padding:0.52em 1em;border-radius:2em;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.1);color:#fff;font-size:1.04em;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s,color .15s,-webkit-transform .15s;transition:background-color .15s,color .15s,transform .15s;}',
+      '.fchip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
+      '.fchip--reset{background:rgba(255,90,90,0.18);border-color:rgba(255,90,90,0.4);color:#ff9a9a;}',
+      // Declared after the states above with the same specificity, so focus wins without !important.
+      '.fchip.focus{background:#fff;border-color:#fff;color:#111;-webkit-transform:scale(1.04);transform:scale(1.04);}',
+      '.fchip__label{' + NO_SHRINK + 'margin-right:0.38em;white-space:nowrap;opacity:0.72;}',
+      '.fchip--active .fchip__label,.fchip.focus .fchip__label{opacity:0.9;}',
+      '.fchip__val{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.fchip__icon{' + NO_SHRINK + 'display:block;width:0.95em;height:0.95em;margin-right:0.45em;opacity:0.8;}',
+      '.fchip__arrow{' + NO_SHRINK + 'display:block;width:0.72em;height:0.48em;margin-left:0.5em;opacity:0.72;}',
+      '.fchip__arrow svg,.fchip__check svg{display:block;width:100%;height:100%;}',
+      '.fchip__check{' + FLEX_CENTER + NO_SHRINK + '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.1em;height:1.1em;margin-right:0.48em;padding:0.05em;-webkit-box-sizing:border-box;box-sizing:border-box;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.6);}',
+      '.fchip__check svg{opacity:0;}',
+      '.fchip--active .fchip__check{background:#ffdb4d;border-color:#ffdb4d;color:#111;}',
+      '.fchip--active .fchip__check svg{opacity:1;}',
+      '.fchip.focus .fchip__check{border-color:#111;}',
+      '.fchip--active.focus .fchip__check{background:#111;color:#fff;}'
+    ].join('\n');
+    var style = document.createElement('style');
+    style.id = CHIPS_STYLE_ID;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // `attrs` is the raw attribute string for the chip (e.g. 'data-flt="genre"'); `label` is plain text.
+  function chipSelectHtml(attrs, label) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__label">' + label + ':</span>' +
+        '<span class="fchip__val"></span>' +
+        '<span class="fchip__arrow">' + CHIP_ARROW_SVG + '</span>' +
+      '</div>'
+    );
+  }
+
+  function chipToggleHtml(attrs, title) {
+    return (
+      '<div class="fchip selector" ' + attrs + '>' +
+        '<span class="fchip__check">' + CHIP_CHECK_SVG + '</span>' +
+        '<span class="fchip__val">' + title + '</span>' +
+      '</div>'
+    );
+  }
 
   // Сессионный кэш сырых страниц Lampa.Api.relise для мгновенного переключения чекбоксов без повторных запросов
   var feedCache = {
@@ -41,20 +106,12 @@
   }
 
   function injectStyles() {
-    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+    injectChipStyles();
+    if (document.getElementById(STYLE_ID)) return;
 
     var css = [
-      '.rq-toolbar{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;padding:0.4em 1.5em 1.25em 1.5em;}',
-      '.rq-chip{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-right:0.65em;margin-bottom:0.45em;padding:0.52em 1.05em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.72);font-size:1.05em;font-weight:600;line-height:1.2;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-transition:background-color .15s ease,color .15s ease,-webkit-transform .15s ease;transition:background-color .15s ease,color .15s ease,transform .15s ease;border:1px solid rgba(255,255,255,0.1);}',
-      '.rq-chip--active{background:rgba(255,219,77,0.18);border-color:rgba(255,219,77,0.55);color:#ffdb4d;}',
-      '.rq-chip.focus{background:#fff !important;color:#111 !important;border-color:#fff !important;-webkit-transform:scale(1.04);transform:scale(1.04);}',
-      '.rq-check{display:-webkit-inline-box;display:-webkit-inline-flex;display:inline-flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;width:1.12em;height:1.12em;margin-right:0.5em;-webkit-border-radius:0.28em;border-radius:0.28em;border:0.13em solid rgba(255,255,255,0.55);-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-flex-shrink:0;flex-shrink:0;}',
-      '.rq-chip--active .rq-check{background:#ffdb4d;border-color:#ffdb4d;}',
-      '.rq-chip.focus .rq-check{border-color:#111;}',
-      '.rq-chip--active.focus .rq-check{background:#111;border-color:#111;}',
-      '.rq-check svg{width:0.76em;height:0.76em;opacity:0;}',
-      '.rq-chip--active .rq-check svg{opacity:1;color:#111;}',
-      '.rq-chip--active.focus .rq-check svg{color:#fff;}',
+      // Раскладку флексом даёт общий .fchips, здесь только отступы панели
+      '.rq-toolbar{padding:0.4em 1.5em 1.25em 1.5em;}',
       '.rq-status{width:100%;text-align:center;padding:4em 1.5em;opacity:0.78;}',
       '.rq-status__title{font-size:1.45em;margin-bottom:0.4em;}',
       '.rq-status__sub{font-size:1.05em;opacity:0.72;}'
@@ -62,27 +119,23 @@
 
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    style.type = 'text/css';
     style.textContent = css;
-    (document.head || document.body || document.documentElement).appendChild(style);
+    document.head.appendChild(style);
   }
 
   function isFilterEnabled(storageKey) {
     var val = Lampa.Storage.get(storageKey, true);
-    if (val === false || val === 'false' || val === 0 || val === '0') return false;
-    if (val === true || val === 'true' || val === 1 || val === '1') return true;
-    return true;
+    return !(val === false || val === 'false' || val === 0 || val === '0');
   }
 
   function getFilterState() {
-    var state = {
-      '4k': isFilterEnabled('rq_filter_4k'),
-      bdrip: isFilterEnabled('rq_filter_bdrip'),
-      webdl: isFilterEnabled('rq_filter_webdl'),
-      ts: isFilterEnabled('rq_filter_ts')
-    };
-    state.anyActive = Boolean(state['4k'] || state.bdrip || state.webdl || state.ts);
-    state.allActive = Boolean(state['4k'] && state.bdrip && state.webdl && state.ts);
+    var state = { anyActive: false, allActive: true };
+    for (var i = 0; i < QUALITY_FILTERS.length; i++) {
+      var on = isFilterEnabled(QUALITY_FILTERS[i].storageKey);
+      state[QUALITY_FILTERS[i].id] = on;
+      if (on) state.anyActive = true;
+      else state.allActive = false;
+    }
     return state;
   }
 
@@ -207,8 +260,6 @@
 
   function collectMatchedFromCache(state) {
     var matched = [];
-    if (!state.anyActive) return matched;
-
     var seenIds = {};
     var maxLoaded = feedCache.highestLoaded;
 
@@ -230,14 +281,7 @@
     return matched;
   }
 
-  function areAllApiPagesCached() {
-    if (feedCache.highestLoaded < 1) return false;
-    for (var p = 1; p <= feedCache.totalPages; p++) {
-      if (!Array.isArray(feedCache.pages[p])) return false;
-    }
-    return true;
-  }
-
+  // 0 — все страницы ленты уже в кэше
   function findNextUncachedApiPage() {
     if (feedCache.highestLoaded === 0) return 1;
     for (var p = 1; p <= feedCache.totalPages; p++) {
@@ -251,15 +295,14 @@
     var slice = matched.slice(start, start + PAGE_SIZE);
     var totalPages;
 
-    if (!state.anyActive) {
-      totalPages = 1;
-    } else if (state.allActive && feedCache.highestLoaded >= 1) {
+    // Сюда не попадаем с выключенными фильтрами: loadFilteredPage отвечает раньше
+    if (state.allActive && feedCache.highestLoaded >= 1) {
       totalPages = Math.max(1, feedCache.totalPages);
     } else if (allCached) {
       totalPages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
     } else {
-      var hasMore = matched.length > start + PAGE_SIZE || findNextUncachedApiPage() > 0;
-      totalPages = hasMore ? Math.max(uiPage + 1, Math.ceil(matched.length / PAGE_SIZE)) : Math.max(1, uiPage);
+      // Не все страницы ленты загружены, значит дальше ещё может быть что-то
+      totalPages = Math.max(uiPage + 1, Math.ceil(matched.length / PAGE_SIZE));
     }
 
     return {
@@ -269,26 +312,8 @@
     };
   }
 
-  // Возвращает срез синхронно из кэша, если данных уже достаточно для этой страницы
-  function tryGetCachedFilteredPage(uiPage) {
-    resetFeedCacheIfExpired();
-    var state = getFilterState();
-    if (!state.anyActive) {
-      return { results: [], page: 1, total_pages: 1 };
-    }
-    if (feedCache.highestLoaded < 1) return null;
-
-    var needed = uiPage * PAGE_SIZE;
-    var matched = collectMatchedFromCache(state);
-    var allCached = areAllApiPagesCached();
-
-    if (matched.length >= needed || allCached) {
-      return buildSlicePayload(matched, uiPage, state, allCached);
-    }
-    return null;
-  }
-
-  // Асинхронно догружает страницы Lampa.Api.relise до набора нужного количества подходящих карточек
+  // Догружает страницы Lampa.Api.relise до набора нужного количества подходящих карточек.
+  // Если данных в кэше уже хватает, onComplete вызывается синхронно.
   function loadFilteredPage(uiPage, onComplete, onError) {
     resetFeedCacheIfExpired();
     var state = getFilterState();
@@ -302,16 +327,11 @@
 
     function step() {
       var matched = collectMatchedFromCache(state);
-      var allCached = areAllApiPagesCached();
+      var nextApiPage = findNextUncachedApiPage();
+      var allCached = !nextApiPage;
 
       if ((feedCache.highestLoaded >= 1 && matched.length >= needed) || allCached) {
         onComplete(buildSlicePayload(matched, uiPage, state, allCached));
-        return;
-      }
-
-      var nextApiPage = findNextUncachedApiPage();
-      if (!nextApiPage) {
-        onComplete(buildSlicePayload(matched, uiPage, state, true));
         return;
       }
 
@@ -335,44 +355,30 @@
     step();
   }
 
+  // Стили панели внедряет initPlugin до регистрации компонента
   function buildQualityFilterBar(onToggle) {
-    injectStyles();
-
-    var html = '<div class="rq-toolbar">';
+    var html = '<div class="rq-toolbar fchips">';
     for (var i = 0; i < QUALITY_FILTERS.length; i++) {
-      var f = QUALITY_FILTERS[i];
-      html +=
-        '<div class="rq-chip selector" data-rq="' + f.id + '">' +
-          '<span class="rq-check">' + CHECK_SVG + '</span>' +
-          '<span class="rq-chip__label">' + f.title + '</span>' +
-        '</div>';
+      html += chipToggleHtml('data-rq="' + QUALITY_FILTERS[i].id + '"', QUALITY_FILTERS[i].title);
     }
     html += '</div>';
 
     var bar = $(html);
 
-    function syncVisualState() {
-      for (var j = 0; j < QUALITY_FILTERS.length; j++) {
-        var flt = QUALITY_FILTERS[j];
-        var active = isFilterEnabled(flt.storageKey);
-        bar.find('[data-rq="' + flt.id + '"]').toggleClass('rq-chip--active', active);
-      }
-    }
-
     QUALITY_FILTERS.forEach(function (flt) {
-      bar.find('[data-rq="' + flt.id + '"]').on('hover:enter', function () {
+      var chip = bar.find('[data-rq="' + flt.id + '"]');
+      chip.toggleClass('fchip--active', isFilterEnabled(flt.storageKey));
+      // Переключение меняет только свой чип, остальные не трогаем
+      chip.on('hover:enter', function () {
         var nextVal = !isFilterEnabled(flt.storageKey);
         Lampa.Storage.set(flt.storageKey, nextVal, true);
-        syncVisualState();
+        chip.toggleClass('fchip--active', nextVal);
         onToggle(this);
       });
     });
 
-    syncVisualState();
-
     return {
-      el: bar,
-      updateState: syncVisualState
+      el: bar
     };
   }
 
@@ -383,6 +389,23 @@
         (subtitle ? '<div class="rq-status__sub">' + subtitle + '</div>' : '') +
       '</div>'
     );
+  }
+
+  // Пустая выдача: либо все фильтры выключены, либо под них ничего не нашлось
+  function renderEmptyFilterMessage(targetJq) {
+    if (!getFilterState().anyActive) {
+      renderStatusMessage(
+        targetJq,
+        'Все фильтры качества выключены',
+        'Включите хотя бы один чекбокс (4K / BDRip / WEBDL / TS) сверху'
+      );
+    } else {
+      renderStatusMessage(
+        targetJq,
+        'Релизов выбранного качества пока нет',
+        'Попробуйте отметить дополнительные форматы качества сверху'
+      );
+    }
   }
 
   function openFullCard(data) {
@@ -460,8 +483,6 @@
         var bodyJq = $(comp.body);
         bodyJq.empty();
 
-        var state = getFilterState();
-
         if (data && Array.isArray(data.results) && data.results.length > 0) {
           comp.total_pages = data.total_pages || 1;
           comp.loaded.push(data.results);
@@ -471,19 +492,7 @@
         } else {
           comp.total_pages = 1;
           comp.emit('scroll');
-          if (!state.anyActive) {
-            renderStatusMessage(
-              bodyJq,
-              'Все фильтры качества выключены',
-              'Включите хотя бы один чекбокс (4K / BDRip / WEBDL / TS) сверху'
-            );
-          } else {
-            renderStatusMessage(
-              bodyJq,
-              'Релизов выбранного качества пока нет',
-              'Попробуйте отметить дополнительные форматы качества сверху'
-            );
-          }
+          renderEmptyFilterMessage(bodyJq);
         }
 
         if (keepChipEl) {
@@ -507,11 +516,25 @@
 
         resetGridContainers();
 
-        var cached = tryGetCachedFilteredPage(1);
-        if (cached) {
-          applySliceToGrid(cached, clickedChip);
-          return;
-        }
+        // Если хватает кэша, loadFilteredPage ответит синхронно и лоадер не понадобится
+        var answered = false;
+
+        loadFilteredPage(
+          1,
+          function (data) {
+            answered = true;
+            if (seq !== requestSeq || comp.destroyed) return;
+            resetGridContainers();
+            applySliceToGrid(data, clickedChip);
+          },
+          function () {
+            answered = true;
+            if (seq !== requestSeq || comp.destroyed) return;
+            renderStatusMessage($(comp.body), 'Не удалось загрузить релизы', 'Проверьте подключение к сети');
+          }
+        );
+
+        if (answered) return;
 
         renderStatusMessage($(comp.body), 'Загрузка релизов...', '');
         lastFocusedChip = clickedChip;
@@ -519,19 +542,6 @@
         if (Lampa.Controller.enabled().name === 'content') {
           focusFilterBar(lastFocusedChip);
         }
-
-        loadFilteredPage(
-          1,
-          function (data) {
-            if (seq !== requestSeq || comp.destroyed) return;
-            resetGridContainers();
-            applySliceToGrid(data, clickedChip);
-          },
-          function () {
-            if (seq !== requestSeq || comp.destroyed) return;
-            renderStatusMessage($(comp.body), 'Не удалось загрузить релизы', 'Проверьте подключение к сети');
-          }
-        );
       }
 
       comp.use({
@@ -568,20 +578,7 @@
                 inFilterBar = false;
                 _this.build(data);
               } else {
-                var state = getFilterState();
-                if (!state.anyActive) {
-                  renderStatusMessage(
-                    $(_this.body),
-                    'Все фильтры качества выключены',
-                    'Включите хотя бы один чекбокс (4K / BDRip / WEBDL / TS) сверху'
-                  );
-                } else {
-                  renderStatusMessage(
-                    $(_this.body),
-                    'Релизов выбранного качества пока нет',
-                    'Попробуйте отметить дополнительные форматы качества сверху'
-                  );
-                }
+                renderEmptyFilterMessage($(_this.body));
                 inFilterBar = true;
                 _this.total_pages = 1;
                 _this.activity.loader(false);

@@ -10,11 +10,11 @@
 
     var style = document.createElement('style');
     style.id = 'original-title-plugin-style';
-    style.type = 'text/css';
+    // Без !important: стиль добавляется в head после app.css Lampa и при той же специфичности побеждает
     style.textContent = [
-      '.full-start-new__rate-line { margin-bottom: 0.8em !important; }',
-      '.full-start-new__details { margin-bottom: 0.8em !important; }',
-      '.full-start-new__tagline { margin-bottom: 0.4em !important; }',
+      '.full-start-new__rate-line { margin-bottom: 0.8em; }',
+      '.full-start-new__details { margin-bottom: 0.8em; }',
+      '.full-start-new__tagline { margin-bottom: 0.4em; }',
       '.original-title-en {',
       '  margin-top: -0.5em;',
       '  margin-bottom: 0.6em;',
@@ -97,6 +97,10 @@
     titleNode.after(el);
   }
 
+  function pickTitle(json) {
+    return (json && (json.title || json.name)) || '';
+  }
+
   function fetchEnTitle(card, serial, network, callback) {
     var mediaType = serial ? 'tv' : 'movie';
     var query = mediaType + '/' + card.id + '?language=en-US&api_key=' + Lampa.TMDB.key();
@@ -109,8 +113,7 @@
     network.silent(
       primaryUrl,
       function (json) {
-        var title = json && (json.title || json.name) ? (json.title || json.name) : '';
-        callback(title);
+        callback(pickTitle(json));
       },
       function () {
         if (primaryUrl === fallbackUrl) {
@@ -120,8 +123,7 @@
         network.silent(
           fallbackUrl,
           function (json) {
-            var title = json && (json.title || json.name) ? (json.title || json.name) : '';
-            callback(title);
+            callback(pickTitle(json));
           },
           function () {
             callback('');

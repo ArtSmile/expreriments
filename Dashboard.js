@@ -50,7 +50,6 @@
   ];
 
   function CUBDashboard() {
-    var _this = this;
     var _dirty = false;
     var _buildingCubMain = false;
     var _allParamDefaults = {};
@@ -72,10 +71,8 @@
 
     function getStyle(key) {
       var raw = Lampa.Storage.get('cub_dash_style_' + key, 'auto');
-      // Обратная совместимость со старым дефолтом 'std' (не ломаем родной wide у UHD и Трейлеров)
-      if (!raw || raw === 'std') return 'auto';
-      if (STYLE_VALUES[raw]) return raw;
-      return 'auto';
+      // Старый дефолт 'std' и мусор -> 'auto' (не ломаем родной wide у UHD и Трейлеров)
+      return STYLE_VALUES[raw] ? raw : 'auto';
     }
 
     function isCubMainActive() {
@@ -107,54 +104,39 @@
       }
     }
 
+    function shallowCopy(obj) {
+      var copy = {};
+      for (var k in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          copy[k] = obj[k];
+        }
+      }
+      return copy;
+    }
+
     // Безопасное неразрушающее клонирование ответа и карточек перед применением стиля или лимита
     function clonePayloadForRender(json, maxCards) {
-      var copy = {};
-      for (var k in json) {
-        if (Object.prototype.hasOwnProperty.call(json, k)) {
-          copy[k] = json[k];
-        }
-      }
+      var copy = shallowCopy(json);
 
       var srcParams = json.params || {};
-      copy.params = {};
-      for (var pk in srcParams) {
-        if (Object.prototype.hasOwnProperty.call(srcParams, pk)) {
-          copy.params[pk] = srcParams[pk];
-        }
-      }
+      copy.params = shallowCopy(srcParams);
       if (srcParams.style) {
         copy.params.style = { name: srcParams.style.name };
       }
       if (srcParams.items) {
-        copy.params.items = {};
-        for (var ik in srcParams.items) {
-          if (Object.prototype.hasOwnProperty.call(srcParams.items, ik)) {
-            copy.params.items[ik] = srcParams.items[ik];
-          }
-        }
+        copy.params.items = shallowCopy(srcParams.items);
       }
 
       if (Array.isArray(json.results)) {
         var list = maxCards > 0 && json.results.length > maxCards
           ? json.results.slice(0, maxCards)
-          : json.results.slice();
+          : json.results;
 
         copy.results = list.map(function (card) {
           if (!card || typeof card !== 'object') return card;
-          var cardCopy = {};
-          for (var ck in card) {
-            if (Object.prototype.hasOwnProperty.call(card, ck)) {
-              cardCopy[ck] = card[ck];
-            }
-          }
+          var cardCopy = shallowCopy(card);
           if (card.params) {
-            cardCopy.params = {};
-            for (var cpk in card.params) {
-              if (Object.prototype.hasOwnProperty.call(card.params, cpk)) {
-                cardCopy.params[cpk] = card.params[cpk];
-              }
-            }
+            cardCopy.params = shallowCopy(card.params);
             if (card.params.style) {
               cardCopy.params.style = { name: card.params.style.name };
             }
@@ -166,9 +148,16 @@
       return copy;
     }
 
+    // Стиль карточек Lampa и сколько их видно в ряду для каждого значения настройки
+    var CARD_STYLE_PRESETS = {
+      wide: { name: 'wide', view: 3 },
+      collection: { name: 'collection', view: 4 },
+      vert: { name: 'default', view: 6 }
+    };
+
     function applyCardStyle(json, style) {
-      if (!json || !Array.isArray(json.results) || !json.results.length) return json;
-      if (!style || style === 'auto') return json;
+      var preset = CARD_STYLE_PRESETS[style];
+      if (!preset || !json || !Array.isArray(json.results) || !json.results.length) return json;
 
       // Не трогаем спец-карточки с кастомным конструктором (Episode в расписании, телеканалы и т.п.)
       var first = json.results[0];
@@ -177,48 +166,32 @@
       }
 
       if (!json.params) json.params = {};
-      if (!json.params.style) json.params.style = {};
       if (!json.params.items) json.params.items = {};
+      json.params.style = { name: preset.name };
+      json.params.items.view = preset.view;
 
-      if (style === 'wide') {
-        json.params.style.name = 'wide';
-        json.params.items.view = 3;
-
-        json.results.forEach(function (card) {
-          if (!card || typeof card !== 'object') return;
-          if (!card.params) card.params = {};
-          card.params.style = { name: 'wide' };
-          if (!card.backdrop_path && !card.cover && (card.poster || card.img)) {
-            card.cover = card.poster || card.img;
-          }
-        });
-      } else if (style === 'collection') {
-        json.params.style.name = 'collection';
-        json.params.items.view = 4;
-
-        json.results.forEach(function (card) {
-          if (!card || typeof card !== 'object') return;
-          if (!card.params) card.params = {};
-          card.params.style = { name: 'collection' };
-        });
-      } else if (style === 'vert') {
-        json.params.style = { name: 'default' };
-        json.params.items.view = 6;
-
-        json.results.forEach(function (card) {
-          if (!card || typeof card !== 'object') return;
-          if (!card.params) card.params = {};
-          card.params.style = { name: 'default' };
-        });
-      }
+      json.results.forEach(function (card) {
+        if (!card || typeof card !== 'object') return;
+        if (!card.params) card.params = {};
+        card.params.style = { name: preset.name };
+        // Для wide без фона подставляем постер, иначе карточка будет пустой
+        if (style === 'wide' && !card.backdrop_path && !card.cover && (card.poster || card.img)) {
+          card.cover = card.poster || card.img;
+        }
+      });
 
       return json;
     }
 
     var MODS_TV_ROW_REGEX = /(mods'?s?[\s\-_]*tv|tv[\s\-_]*modss|эфирное\s*tv)/i;
 
+    var favStylesReady = false;
+
+    // Вызывается на каждую карточку канала — флаг избавляет от лишних поисков по DOM
     function ensureFavChannelStyles() {
-      if (typeof document === 'undefined' || document.getElementById('cub-dash-fav-tv-style')) return;
+      if (favStylesReady) return;
+      favStylesReady = true;
+      if (document.getElementById('cub-dash-fav-tv-style')) return;
       var styleEl = document.createElement('style');
       styleEl.id = 'cub-dash-fav-tv-style';
       styleEl.textContent = [
@@ -615,11 +588,12 @@
           if (!Array.isArray(channels) || !channels.length) {
             return call();
           }
-          var fullPlaylist = channels.slice();
+          // channels — свежий массив из normalizeFavoriteChannels, копировать его не нужно
+          var fullPlaylist = channels;
           var cardsLimit = parseInt(Lampa.Storage.get('cub_dash_cards_limit', '0'), 10) || 0;
           var visibleList = (cardsLimit > 0 && channels.length > cardsLimit)
             ? channels.slice(0, cardsLimit)
-            : channels.slice();
+            : channels;
 
           var results = visibleList.map(function (ch) {
             var item = {
@@ -647,7 +621,6 @@
       };
 
       fn._cub_wrapped = true;
-      fn._cub_section = 'sys_mods_tv_favorites';
       return fn;
     }
 
@@ -679,7 +652,6 @@
     // Определение типа генератора ДО сетевого запроса (экономия трафика и ускорение загрузки)
     function detectGeneratorKey(fn) {
       if (!fn) return null;
-      if (fn._cub_section) return fn._cub_section;
 
       var src = '';
       try {
@@ -712,7 +684,7 @@
       if (src.indexOf('genre=') !== -1) return 'genres';
       if (src.indexOf('collections/') !== -1) return 'collections/list';
       if (src.indexOf('only_credits') !== -1) return 'persons';
-      if (src.indexOf('sort=latest') !== -1 && src.indexOf('uhd=true') === -1) return 'latest';
+      if (src.indexOf('sort=latest') !== -1) return 'latest';
 
       return null;
     }
@@ -803,7 +775,6 @@
       };
 
       fn._cub_wrapped = true;
-      fn._cub_personal = true;
       return fn;
     }
 
@@ -856,7 +827,6 @@
       };
 
       wrapper._cub_wrapped = true;
-      wrapper._cub_section = preKey;
       return wrapper;
     }
 
@@ -888,9 +858,7 @@
           name: title,
           description: descr
         },
-        onChange: function () {
-          markDirty();
-        }
+        onChange: markDirty
       });
     }
 
@@ -919,12 +887,8 @@
             el.attr('data-children', showName);
           }
         },
-        onChange: function () {
-          markDirty();
-          if (hasStyleSelector && Lampa.Settings && Lampa.Settings.update) {
-            Lampa.Settings.update();
-          }
-        }
+        // Показ/скрытие дочернего селекта стиля делает сама Lampa по data-children/data-parent
+        onChange: markDirty
       });
 
       if (hasStyleSelector) {
@@ -942,13 +906,8 @@
           },
           onRender: function (el) {
             el.attr('data-parent', showName);
-            if (!getBool(showName, item.defaultShow)) {
-              el.addClass('hide');
-            }
           },
-          onChange: function () {
-            markDirty();
-          }
+          onChange: markDirty
         });
       }
     }
@@ -1177,7 +1136,8 @@
       if (Lampa.Api && Lampa.Api.partPersons) {
         var origPartPersons = Lampa.Api.partPersons;
         Lampa.Api.partPersons = function (parts) {
-          if ((_buildingCubMain || (parts && parts._is_cub_main)) && !isSectionShown('persons')) {
+          var forCubMain = _buildingCubMain || (parts && parts._is_cub_main);
+          if (forCubMain && !isSectionShown('persons')) {
             var noop = function (call) {
               call();
             };
@@ -1185,7 +1145,7 @@
             return noop;
           }
           var gen = origPartPersons.apply(this, arguments);
-          if (_buildingCubMain || (parts && parts._is_cub_main)) {
+          if (forCubMain) {
             var wrappedPersonsInit = function (call) {
               if (!isSectionShown('persons')) return call();
               return gen(call);
@@ -1235,12 +1195,11 @@
           var titleTxt = titleEl ? (titleEl.textContent || '').trim() : '';
           var hasChannelCard = Boolean(line.querySelector('.iptv-channel--main, .iptv-channel'));
           if (hasChannelCard || (titleTxt && MODS_TV_ROW_REGEX.test(titleTxt))) {
+            // Глобальный .hide в Lampa уже display:none !important — inline-стиль не нужен
             if (!showModsTv) {
-              line.style.display = 'none';
               line.classList.add('hide');
               line.setAttribute('data-cub-dash-hidden', '1');
             } else if (line.getAttribute('data-cub-dash-hidden') === '1') {
-              line.style.display = '';
               line.classList.remove('hide');
               line.removeAttribute('data-cub-dash-hidden');
             }
@@ -1251,7 +1210,8 @@
       if (typeof MutationObserver !== 'undefined' && document.body) {
         var domScheduled = false;
         var obs = new MutationObserver(function () {
-          if (!isCubMainActive() || isSectionShown('sys_mods_tv_continue') || domScheduled) return;
+          // Колбэк срабатывает на любую мутацию в body: сначала самые дешёвые проверки
+          if (domScheduled || isSectionShown('sys_mods_tv_continue') || !isCubMainActive()) return;
           domScheduled = true;
           setTimeout(function () {
             domScheduled = false;
